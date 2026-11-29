@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Energy Advisor · analiza i optymalizacja kosztów prądu</title>
+  <meta name="description" content="Energy Advisor: aplikacja do analizy i optymalizacji kosztów zużycia energii elektrycznej w gospodarstwach domowych. Projekt ZPI, Politechnika Wrocławska." />
+  <meta property="og:title" content="Energy Advisor" />
+  <meta property="og:description" content="Płacić mniej za prąd i lepiej wykorzystać zieloną energię: taryfa dobrana do zużycia, urządzenia w tańszych godzinach, plan na jutro z panelami." />
+  <meta property="og:image" content="img/plan-dnia.png" />
+  <meta name="theme-color" content="#059669" />
+  <link rel="icon" type="image/png" href="img/logo.png" />
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <style>
+    html { scroll-behavior: smooth; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .phone { border-radius: 2.25rem; padding: 0.55rem; background: #111827; box-shadow: 0 20px 40px -18px rgba(15, 23, 42, 0.45); }
+    .phone img { border-radius: 1.75rem; display: block; width: 100%; }
+    .shot { border-radius: 0.9rem; box-shadow: 0 18px 40px -20px rgba(15, 23, 42, 0.35); border: 1px solid #e5e7eb; background: #fff; }
+  </style>
+</head>
+<body class="bg-white text-gray-900 antialiased">
+
+  <!-- Nagłówek -->
+  <header class="sticky top-0 z-20 border-b border-gray-100 bg-white/90 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+      <a href="#" class="flex items-center gap-2 text-lg font-bold tracking-tight">
+        <img src="img/logo.png" alt="" class="h-8 w-8" />
+        <span>Energy<span class="text-emerald-600">Advisor</span></span>
+      </a>
+      <nav class="hidden gap-6 text-sm font-medium text-gray-600 md:flex" aria-label="Sekcje strony">
+        <a href="#jak-dziala" class="hover:text-gray-900">Jak działa</a>
+        <a href="#telefon" class="hover:text-gray-900">Wersja mobilna</a>
+        <a href="#roadmapa" class="hover:text-gray-900">Roadmapa</a>
+        <a href="#zespol" class="hover:text-gray-900">Zespół</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="bg-gradient-to-b from-emerald-50 to-white">
+    <div class="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 md:grid-cols-2 md:py-20">
+      <div>
+        <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Projekt ZPI · Politechnika Wrocławska</p>
+        <h1 class="mt-3 text-4xl font-extrabold tracking-tight md:text-5xl">Płacić mniej za prąd i lepiej wykorzystać zieloną energię</h1>
+        <p class="mt-5 text-lg text-gray-600">
+          Energy Advisor zamienia plik z licznika w konkretne decyzje: którą taryfę wybrać, kiedy włączyć pralkę
+          czy ładować auto i jak najlepiej wykorzystać prąd z paneli.
+        </p>
+      </div>
+      <div class="flex justify-center">
+        <div class="phone w-60 md:w-72">
+          <img src="img/telefon-plan-karty.png" alt="Plan na jutro na telefonie: pralka, suszarka i zmywarka przesunięte pod prąd z paneli" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Problem -->
+  <section class="mx-auto max-w-6xl px-4 py-14">
+    <h2 class="text-2xl font-bold md:text-3xl">Dane z licznika są, ale trudno przełożyć je na decyzje</h2>
+    <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="flex items-center gap-4 rounded-xl border border-gray-200 p-5"><span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg></span><p class="font-semibold">Tysiące odczytów w pliku z licznika</p></div>
+      <div class="flex items-center gap-4 rounded-xl border border-gray-200 p-5"><span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M8 6h8"/><path d="M16 14v4"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg></span><p class="font-semibold">Koszt zależy od stref, stawek i opłat</p></div>
+      <div class="flex items-center gap-4 rounded-xl border border-gray-200 p-5"><span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><p class="font-semibold">Ceny dynamiczne znane dzień wcześniej</p></div>
+      <div class="flex items-center gap-4 rounded-xl border border-gray-200 p-5"><span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span><p class="font-semibold">Ile da przesunięcie pralki czy auta?</p></div>
+    </div>
+    <p class="mt-6 text-gray-600">
+      Dla każdego, kto ma licznik prądu.
+    </p>
+  </section>
+
+  <!-- Kroki -->
+  <section id="jak-dziala" class="bg-gray-50 py-14">
+    <div class="mx-auto max-w-6xl space-y-20 px-4">
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 1 · Plik z licznika</p>
+          <h3 class="mt-2 text-2xl font-bold">Prawdziwy plik z eLicznika Tauronu</h3>
+          <p class="mt-3 text-gray-600">Wgrywamy plik pobrany z portalu operatora. Pulpit pokazuje koszt w obecnej taryfie i profil zużycia doby.</p>
+          <dl class="mt-6 grid grid-cols-3 gap-3 text-center">
+            <div class="rounded-lg bg-white p-3 shadow-sm"><dt class="text-xs text-gray-500">okres</dt><dd class="text-xl font-bold">57 dni</dd></div>
+            <div class="rounded-lg bg-white p-3 shadow-sm"><dt class="text-xs text-gray-500">średnio na dobę</dt><dd class="text-xl font-bold">12,8 kWh</dd></div>
+            <div class="rounded-lg bg-white p-3 shadow-sm"><dt class="text-xs text-gray-500">odczytów</dt><dd class="text-xl font-bold">1 368</dd></div>
+          </dl>
+        </div>
+        <img src="img/pulpit.png" alt="Pulpit: koszt w taryfie G11, całkowite zużycie i profil zużycia doby" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 1 · Analiza taryf</p>
+          <h3 class="mt-2 text-2xl font-bold">Zmiana taryfy: −160 zł w tym okresie</h3>
+          <p class="mt-3 text-gray-600">Ten sam plik policzony w 8 taryfach operatora, z cenami dynamicznymi włącznie. Taryfa dobrana na podstawie profilu zużycia, a nie szacunków.</p>
+          <div class="mt-6 flex items-center gap-3">
+            <div class="flex-1 rounded-lg bg-white p-4 shadow-sm"><p class="text-xs text-gray-500">G11</p><p class="text-2xl font-bold">766 zł</p></div>
+            <span class="text-2xl text-gray-400">→</span>
+            <div class="flex-1 rounded-lg bg-emerald-50 p-4 shadow-sm ring-1 ring-emerald-200"><p class="text-xs text-emerald-800">G13 z ceną dynamiczną</p><p class="text-2xl font-bold text-emerald-700">606 zł</p></div>
+          </div>
+        </div>
+        <img src="img/taryfy.png" alt="Porównanie taryf: G11 766 zł, najtańsza G13 z ceną dynamiczną 606 zł" class="shot order-last lg:order-first lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 2 · Optymalizacja</p>
+          <h3 class="mt-2 text-2xl font-bold">Urządzenia w tańszych godzinach: −57 zł dodatkowo</h3>
+          <p class="mt-3 text-gray-600">Na nowej taryfie przesuwamy tylko to, co może poczekać, jak pralka, zmywarka czy ładowanie auta. Razem ze zmianą taryfy to prawie 220 zł w 57 dni.</p>
+        </div>
+        <img src="img/optymalizacja.png" alt="Optymalizacja: rachunek przed 606 zł, po 549 zł, oszczędność 57,52 zł" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 2 · Plik urządzeń</p>
+          <h3 class="mt-2 text-2xl font-bold">Prąd jest w południe, a auto ładuje się wieczorem</h3>
+          <p class="mt-3 text-gray-600">
+            Z pliku urządzeń widać średnią dobę domu według kategorii. Słupki w dół to produkcja paneli: najwięcej
+            w środku dnia, gdy dom zużywa niewiele. Ładowanie auta, ogrzewanie i AGD da się przesunąć, a planer
+            przenosi je właśnie pod słońce.
+          </p>
+        </div>
+        <img src="img/zuzycie-kategorie.png" alt="Średni profil doby: auto ładuje się wieczorem, a panele produkują w środku dnia" class="shot order-last lg:order-first lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 3 · Twoje ustawienia</p>
+          <h3 class="mt-2 text-2xl font-bold">Ty ustalasz ramy, planer szuka najtańszego układu</h3>
+          <p class="mt-3 text-gray-600">
+            Kiedy auto jest podłączone i do ilu procent naładować baterię, w jakich godzinach może ruszyć pralka, czy
+            suszarka ma wystartować po niej, na które godziny potrzebna jest ciepła woda i jaka temperatura w domu.
+            Ustawienia zapamiętujemy na kolejne dni.
+          </p>
+        </div>
+        <img src="img/preferencje.png" alt="Ustawienia planu: okno ładowania auta i poziom baterii, program i godziny pracy pralki" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 3 · Dom z panelami, autem, pompą ciepła i bojlerem</p>
+          <h3 class="mt-2 text-2xl font-bold">Plan na jutro: urządzenia pracują, gdy świeci słońce</h3>
+          <p class="mt-3 text-gray-600">
+            Z prognozy pogody liczymy produkcję paneli, a planer układa pralkę, suszarkę, zmywarkę, ładowanie auta,
+            bojler i pompę ciepła w najtańszych kwadransach. W tym majowym dniu auto ładuje się w południe z paneli
+            zamiast wieczorem z sieci. Na żółto nadwyżka z paneli, na szaro bez planu, na zielono według planu.
+          </p>
+          <div class="mt-6 flex items-center gap-3">
+            <div class="flex-1 rounded-lg bg-white p-4 shadow-sm"><p class="text-xs text-gray-500">auto bez planu</p><p class="text-2xl font-bold">43,52 zł</p></div>
+            <span class="text-2xl text-gray-400">→</span>
+            <div class="flex-1 rounded-lg bg-emerald-50 p-4 shadow-sm ring-1 ring-emerald-200"><p class="text-xs text-emerald-800">auto według planu</p><p class="text-2xl font-bold text-emerald-700">1,98 zł</p></div>
+          </div>
+        </div>
+        <img src="img/plan-dnia.png" alt="Plan na 25 maja: oś doby z ceną, pogodą, produkcją paneli i urządzeniami przed i po planie" class="shot order-last lg:order-first lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 3 · Symulacja</p>
+          <h3 class="mt-2 text-2xl font-bold">Plan wykonuje się sam</h3>
+          <p class="mt-3 text-gray-600">
+            Zatwierdzony plan idzie do symulatora domu Smart Home: urządzenia włączają się o zaplanowanych godzinach,
+            a na żywo widać temperaturę w domu, prąd z paneli i rosnącą oszczędność. Po dobie powstaje raport kosztu
+            przed i po.
+          </p>
+        </div>
+        <img src="img/symulacja.gif" alt="Symulacja doby: urządzenia w przekroju domu włączają się według planu" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Krok 3 · Raport</p>
+          <h3 class="mt-2 text-2xl font-bold">Ile dał plan: −44,40 zł w jeden dzień</h3>
+          <p class="mt-3 text-gray-600">
+            Po wykonaniu planu raport porównuje koszt zaplanowanych urządzeń bez planu i z planem, urządzenie po
+            urządzeniu. To ten sam dzień co plan i symulacja wyżej. Najwięcej dało ładowanie auta w słońcu.
+          </p>
+          <div class="mt-6 flex items-center gap-3">
+            <div class="flex-1 rounded-lg bg-white p-4 shadow-sm"><p class="text-xs text-gray-500">bez planu</p><p class="text-2xl font-bold">47,85 zł</p></div>
+            <span class="text-2xl text-gray-400">→</span>
+            <div class="flex-1 rounded-lg bg-emerald-50 p-4 shadow-sm ring-1 ring-emerald-200"><p class="text-xs text-emerald-800">z planem</p><p class="text-2xl font-bold text-emerald-700">3,45 zł</p></div>
+          </div>
+        </div>
+        <img src="img/raport.png" alt="Raport 25 maja: bez planu 47,85 zł, z planem 3,45 zł, oszczędność 44,40 zł" class="shot order-last lg:order-first lg:col-span-3" loading="lazy" />
+      </div>
+
+      <div class="grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Fotowoltaika</p>
+          <h3 class="mt-2 text-2xl font-bold">Panele dzień po dniu</h3>
+          <p class="mt-3 text-gray-600">
+            Model z pogody pokazuje, ile panele powinny dać, obok produkcji z pliku i zużycia domu. Pod wykresem: ile
+            prądu z paneli zużyto od razu, ile oddano do sieci i ile był wart.
+          </p>
+        </div>
+        <img src="img/fotowoltaika.png" alt="Doba fotowoltaiki: produkcja z modelu, produkcja z pliku i zużycie domu" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Ceny dynamiczne -->
+  <section class="py-14">
+    <div class="mx-auto max-w-6xl px-4">
+      <h2 class="text-2xl font-bold md:text-3xl">Pełna cena kWh, kwadrans po kwadransie</h2>
+      <div class="mt-8 grid items-center gap-8 lg:grid-cols-5">
+        <div class="lg:col-span-2">
+          <p class="text-gray-600">
+            Ceny RCE z PSE z marżą sprzedawcy, dystrybucją, opłatami i VAT: tyle naprawdę kosztuje kWh w taryfie z ceną
+            dynamiczną.
+          </p>
+          <div class="mt-6 grid gap-3 sm:grid-cols-2">
+            <div class="rounded-lg bg-emerald-50 p-4 ring-1 ring-emerald-200"><p class="font-semibold text-emerald-800">Jutro najtaniej</p><p class="mt-1 text-sm text-gray-600">godziny z najniższą średnią ceną: dobry czas na pralkę czy ładowanie auta</p></div>
+            <div class="rounded-lg bg-red-50 p-4 ring-1 ring-red-200"><p class="font-semibold text-red-800">Jutro najdrożej</p><p class="mt-1 text-sm text-gray-600">godziny, w których lepiej nic nie włączać</p></div>
+          </div>
+          <p class="mt-4 text-sm text-gray-600">Podpowiedzi pojawiają się dzień wcześniej, gdy PSE opublikuje ceny na jutro.</p>
+        </div>
+        <img src="img/komputer-ceny-wykres.png" alt="Wykres pełnej ceny kWh w taryfie z ceną dynamiczną w ciągu tygodnia" class="shot lg:col-span-3" loading="lazy" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Telefon -->
+  <section id="telefon" class="bg-gray-50 py-14">
+    <div class="mx-auto max-w-6xl px-4">
+    <h2 class="text-2xl font-bold md:text-3xl">Wersja mobilna</h2>
+    <p class="mt-3 max-w-3xl text-gray-600">
+      Energy Advisor ma też wersję na telefon, dzięki której wygodnie zarządzasz swoim domem z dowolnego miejsca
+      w domu: włączysz światło czy telewizor, sprawdzisz plan na jutro i ceny prądu.
+    </p>
+    <div class="mt-10 flex snap-x gap-8 overflow-x-auto pb-4 md:grid md:grid-cols-3 md:overflow-visible">
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-moj-dom.png" alt="Mój dom: pokoje jako kafelki z urządzeniami" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Mój dom: pokoje i urządzenia</figcaption></figure>
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-panel-urzadzenia.png" alt="Panel urządzenia z przyciskiem Włącz" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Sterowanie urządzeniem</figcaption></figure>
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-plan-wynik.png" alt="Plan na 11 sierpnia: bez planu 17,80 zł, według planu 6,39 zł, oszczędność 11,41 zł" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Wynik planu na dzień</figcaption></figure>
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-plan-karty.png" alt="Karty urządzeń w planie na jutro" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Urządzenia w planie</figcaption></figure>
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-ceny.png" alt="Ceny dynamiczne: jutro najtaniej i najdrożej" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Ceny dynamiczne na jutro</figcaption></figure>
+      <figure class="w-64 shrink-0 snap-start md:mx-auto md:w-full md:max-w-[17rem]"><div class="phone"><img src="img/telefon-menu.png" alt="Menu w grupach Dane, Analiza i Dom" loading="lazy" /></div><figcaption class="mt-3 text-center text-sm text-gray-600">Menu w kolejności pracy</figcaption></figure>
+    </div>
+    </div>
+  </section>
+
+  <!-- Podsumowanie -->
+  <section class="mx-auto max-w-6xl px-4 py-14">
+    <h2 class="text-2xl font-bold md:text-3xl">Im bardziej zaawansowany dom, tym większa oszczędność</h2>
+    <div class="mt-8 grid gap-4 md:grid-cols-3">
+      <div class="rounded-xl border border-gray-200 p-6"><p class="text-sm font-semibold text-emerald-700">Plik z licznika</p><p class="mt-2 text-xl font-bold">Najtańsza taryfa</p></div>
+      <div class="rounded-xl border border-gray-200 p-6"><p class="text-sm font-semibold text-emerald-700">Dane o urządzeniach</p><p class="mt-2 text-xl font-bold">Urządzenia w tańszych godzinach</p></div>
+      <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-6"><p class="text-sm font-semibold text-emerald-700">Smart Home</p><p class="mt-2 text-xl font-bold">Plan wykonuje się sam</p></div>
+    </div>
+    <p class="mt-6 text-gray-600">Każdy krok działa samodzielnie. Wystarczy zacząć od pliku z licznika.</p>
+  </section>
+
+  <!-- Roadmapa -->
+  <section id="roadmapa" class="bg-gray-50 py-14">
+    <div class="mx-auto max-w-6xl px-4">
+      <h2 class="text-2xl font-bold md:text-3xl">Roadmapa projektu</h2>
+      <p class="mt-3 text-gray-600">Dziesięć sprintów od fundamentów do ZPI Day.</p>
+      <div class="mt-8 overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <img src="img/roadmapa.png" alt="Roadmapa projektu: start, sprinty 1–2, 3–4, 5–7 i 8–10 z kamieniami milowymi" class="min-w-[56rem] w-full" loading="lazy" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Zespół -->
+  <section id="zespol" class="mx-auto max-w-6xl px-4 py-14">
+    <h2 class="text-2xl font-bold md:text-3xl">Zespół</h2>
+    <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="rounded-xl border border-gray-200 p-5 font-semibold">Maciej Durkalec</div>
+      <div class="rounded-xl border border-gray-200 p-5 font-semibold">Łukasz Lenart</div>
+      <div class="rounded-xl border border-gray-200 p-5 font-semibold">Liwia Dzikuć</div>
+      <div class="rounded-xl border border-gray-200 p-5 font-semibold">Marcin Mleczak</div>
+    </div>
+    <p class="mt-6 text-gray-600">Opiekun: mgr inż. Oleksandr Yeroshkin</p>
+  </section>
+
+  <footer class="border-t border-gray-100 py-8">
+    <div class="mx-auto max-w-6xl px-4 text-sm text-gray-500">
+      <p>Energy Advisor · Zespołowe Przedsięwzięcie Inżynierskie, Politechnika Wrocławska</p>
+    </div>
+  </footer>
+</body>
+</html>
