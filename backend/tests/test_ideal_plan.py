@@ -253,10 +253,12 @@ def test_ideal_plan_bills_the_whole_house_with_devices_the_plan_does_not_move(db
     _, plan = _ideal_with_pv(db, home, _Market(rce=0.3))
 
     house = plan["house"]
-    assert house["export_before"] > 0
-    assert house["export_before"] == pytest.approx(plan["pv"]["before"]["export_pln"], abs=0.011)
-    assert house["export_after"] == pytest.approx(plan["pv"]["after"]["export_pln"], abs=0.011)
-    assert house["rest_grid"] == 0 and house["plan_kwh"] > 0
+    # Dzień z pliku: pobór i oddanie z odczytów pliku (jak porównanie taryf), zmiana z rachunku godzinowego planu.
+    assert house["export_before"] > 0 and house["plan_kwh"] > 0
+    pv = plan["pv"]
+    assert house["export_before"] - house["export_after"] == pytest.approx(
+        pv["before"]["export_pln"] - pv["after"]["export_pln"], abs=0.011,
+    )
     for when in ("before", "after"):
         assert house[f"cost_{when}"] == pytest.approx(house[f"grid_{when}"] - house[f"export_{when}"], abs=0.011)
         assert house[f"grid_{when}"] == pytest.approx(house["rest_grid"] + house[f"plan_grid_{when}"], abs=0.011)

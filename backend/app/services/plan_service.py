@@ -690,12 +690,22 @@ class PlanService:
             body["background"] = background.to_json()
             body["weather"] = _weather_out(background)
             body["pv_reason"] = background.pv_reason if pv is None else None
+        readings = self.planning_repository.day_readings(user.id, plan_date, readings_file) if file_day else {}
         if pv is not None:
             body["pv"] = pv.out()
             body["balance"] = pv.balance.to_json()
-            body["house"] = self._house_bill(result, pv.balance, day_end)
+            model = self._house_bill(result, pv.balance, day_end)
+            if readings:
+                valuation = ExportValuation(self.market, self.background.profile_of(user.id))
+
+                def export_price(slot: datetime) -> float:
+                    price = valuation.quarter_price(slot)
+                    return pv.balance.sell.get(hour_of(slot), 0.0) if price is None else price
+
+                body["house"] = self._house_from_readings(result, readings, prices, export_price, model)
+            else:
+                body["house"] = model
         else:
-            readings = self.planning_repository.day_readings(user.id, plan_date, readings_file) if file_day else {}
             if readings:
                 body["house"] = self._house_from_readings(result, readings, prices)
             elif background is not None:
@@ -1333,30 +1343,42 @@ class PlanService:
         return rest_of_home(fixed, flexible, readings, with_export, production, days)
 
     @staticmethod
-    def _house_from_readings(result, readings: dict[datetime, float], prices: dict) -> dict:
-        """Dzień z pliku w domu bez paneli: rachunek bez planu to odczyty pliku z doby razy ceny kwadransów, czyli
-        dokładnie to, co liczy porównanie taryf, a według planu ta kwota minus oszczędność planu. Reszta domu to
-        odczyty bez urządzeń z planu (także z dokończeniem po północy poprzedniej doby)."""
-        before = consumed = 0.0
-        for measured_at, kwh in readings.items():
+    def _house_from_readings(result, readings: dict[datetime, tuple[float, float]], prices: dict,
+                             export_price=None, model: dict | None = None) -> dict:
+        """Dzień z pliku: rachunek bez planu to odczyty pliku z doby (pobór razy ceny kwadransów minus oddanie razy
+        wartość oddania z kwadransa, `export_price`), czyli to, co liczy porównanie taryf. Według planu: te kwoty pomniejszone o zmianę, którą
+        daje plan (`model`: rachunek godzinowy domu z panelami; bez paneli koszt urządzeń z planu). Reszta domu to
+        pobór bez urządzeń z planu (także z dokończeniem po północy poprzedniej doby)."""
+        grid_before = export_before = imported = 0.0
+        for measured_at, (kwh, exported) in readings.items():
             slot = measured_at.replace(tzinfo=LOCAL_TIMEZONE).astimezone(timezone.utc)
-            before += kwh * prices.get(slot, 0.0)
-            consumed += kwh
-        plan_kwh = sum(sum(item.original_profile_kwh) for item in result.actions)
-        rest_grid = before - result.cost_before
-        after = before - (result.cost_before - result.cost_after)
+            grid_before += kwh * prices.get(slot, 0.0)
+            imported += kwh
+            if export_price is not None and exported:
+                export_before += exported * export_price(slot)
+        if model is not None:
+            plan_grid_before, plan_grid_after = model["plan_grid_before"], model["plan_grid_after"]
+            grid_change = model["grid_before"] - model["grid_after"]
+            export_change = model["export_before"] - model["export_after"]
+            plan_kwh = model["plan_kwh"]
+        else:
+            plan_grid_before, plan_grid_after = result.cost_before, result.cost_after
+            grid_change, export_change = result.cost_before - result.cost_after, 0.0
+            plan_kwh = sum(sum(item.original_profile_kwh) for item in result.actions)
+        grid_after = grid_before - grid_change
+        export_after = export_before - export_change
         return {
-            "rest_kwh": round(consumed - plan_kwh, 4),
+            "rest_kwh": round(max(imported - plan_kwh, 0.0), 4),
             "plan_kwh": round(plan_kwh, 4),
-            "rest_grid": round(rest_grid, 4),
-            "plan_grid_before": round(result.cost_before, 4),
-            "plan_grid_after": round(result.cost_after, 4),
-            "grid_before": round(before, 4),
-            "grid_after": round(after, 4),
-            "export_before": 0.0,
-            "export_after": 0.0,
-            "cost_before": round(before, 4),
-            "cost_after": round(after, 4),
+            "rest_grid": round(grid_before - plan_grid_before, 4),
+            "plan_grid_before": round(plan_grid_before, 4),
+            "plan_grid_after": round(plan_grid_after, 4),
+            "grid_before": round(grid_before, 4),
+            "grid_after": round(grid_after, 4),
+            "export_before": round(export_before, 4),
+            "export_after": round(export_after, 4),
+            "cost_before": round(grid_before - export_before, 4),
+            "cost_after": round(grid_after - export_after, 4),
         }
 
     @staticmethod

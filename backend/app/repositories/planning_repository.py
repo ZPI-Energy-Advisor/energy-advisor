@@ -87,9 +87,10 @@ class PlanningRepository:
                 result[action.device_instance_id].append(action)
         return result
 
-    def day_readings(self, user_id: UUID, day: date, file_id: UUID | None = None) -> dict[datetime, float]:
-        """Odczyty pliku urządzeń z doby (czas lokalny -> kWh), tak jak liczy je porównanie taryf: wskazanego pliku
-        albo najnowszego pliku urządzeń, który obejmuje ten dzień. Pusty słownik, gdy takiego pliku nie ma."""
+    def day_readings(self, user_id: UUID, day: date, file_id: UUID | None = None) -> dict[datetime, tuple[float, float]]:
+        """Odczyty pliku urządzeń z doby (czas lokalny -> pobór z sieci i oddanie, kWh), tak jak liczy je porównanie
+        taryf: wskazanego pliku albo najnowszego pliku urządzeń, który obejmuje ten dzień. Pusty słownik, gdy takiego
+        pliku nie ma."""
         if file_id is None:
             file_id = self.db.execute(
                 select(EnergyDataFile.id).where(
@@ -104,13 +105,13 @@ class PlanningRepository:
             return {}
         start = datetime.combine(day, datetime.min.time())
         rows = self.db.execute(
-            select(EnergyReading.measured_at, EnergyReading.energy_kwh).where(
+            select(EnergyReading.measured_at, EnergyReading.energy_kwh, EnergyReading.exported_kwh).where(
                 EnergyReading.energy_data_file_id == file_id,
                 EnergyReading.measured_at >= start,
                 EnergyReading.measured_at < start + timedelta(days=1),
             )
         ).all()
-        return {measured_at: float(kwh) for measured_at, kwh in rows}
+        return {measured_at: (float(kwh), float(exported or 0)) for measured_at, kwh, exported in rows}
 
     def device_file_periods(self, user_id: UUID) -> list[tuple[date, date]]:
         """Okresy wgranych plików urządzeń (pierwszy i ostatni dzień), po dacie początku. Pliki, które się nakładają

@@ -109,6 +109,14 @@ def test_period_is_ideal_plan_of_every_day_with_the_same_amounts_as_the_planner(
     assert all("nie pracowało żadne z zaznaczonych urządzeń" in day["error"] for day in idle)
     summary = job["summary"]
     assert (summary["basis"], summary["days_counted"], summary["days_skipped"]) == ("house", 1, 2)
+    # Bez planu jak w porównaniu taryf: pobór z odczytów pliku po 1 zł/kWh minus oddanie po RCE 0,3 × 1,23.
+    readings = [r for r in db.query(EnergyReading).filter(EnergyReading.energy_data_file_id == file_id)
+                if r.measured_at.date() == date(2026, 10, 5)]
+    imported = sum(float(r.energy_kwh) for r in readings)
+    exported = sum(float(r.exported_kwh) for r in readings)
+    assert exported > 0
+    assert washing["house"]["grid_before"] == pytest.approx(imported, abs=0.001)
+    assert washing["house"]["export_before"] == pytest.approx(exported * 0.3 * 1.23, abs=0.001)
     assert summary["before"] == pytest.approx(washing["house"]["cost_before"], abs=0.005)
     assert db.query(DayPlan).filter(DayPlan.user_id == owner.id).count() == 0
 
@@ -158,6 +166,21 @@ def test_changed_plan_settings_make_the_result_outdated(period):
 
     assert _get(owner, file_id).json()["outdated"] is True
     assert _start(owner, file_id).json()["id"] != first["id"]
+
+
+def test_going_back_to_earlier_settings_shows_the_result_counted_with_them_at_once(period):
+    owner, file_id, _ = period
+    first = _start(owner, file_id).json()
+    _settings(owner, {**WASHER_SETTINGS, "program_id": "cotton_60"})
+    other = _start(owner, file_id).json()
+
+    _settings(owner, WASHER_SETTINGS)
+    shown = _get(owner, file_id).json()
+    again = _start(owner, file_id).json()
+
+    assert other["id"] != first["id"]
+    assert (shown["id"], shown["outdated"], shown["status"]) == (first["id"], False, "done")
+    assert again["id"] == first["id"]
 
 
 def test_interrupted_job_resumes_from_the_first_missing_day(db, period):

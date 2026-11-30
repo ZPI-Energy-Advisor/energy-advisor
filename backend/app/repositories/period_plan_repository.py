@@ -14,7 +14,7 @@ from app.models.UserProfile import UserProfile
 
 # Zmiana sposobu liczenia planów dni (np. pompa i bojler z plików w dniu z plików): wyniki policzone wcześniej
 # są nieaktualne.
-CALCULATION_VERSION = 5
+CALCULATION_VERSION = 7
 
 
 class PeriodPlanRepository:
@@ -40,10 +40,14 @@ class PeriodPlanRepository:
 
     def latest(
         self, user_id: UUID, file_id: UUID, date_from: date, date_to: date, group: str | None, dynamic: bool | None,
+        inputs_key: str | None = None,
     ) -> PeriodPlanJob | None:
+        """Ostatnie zlecenie okresu i taryfy, a z `inputs_key` tylko policzone z tymi danymi wejściowymi. Gotowy wynik
+        ma pierwszeństwo przed nowszym, które się nie powiodło."""
         return self.db.execute(
             select(PeriodPlanJob)
             .where(
+                *([PeriodPlanJob.inputs_key == inputs_key] if inputs_key is not None else []),
                 PeriodPlanJob.user_id == user_id,
                 PeriodPlanJob.file_id == file_id,
                 PeriodPlanJob.date_from == date_from,
@@ -51,7 +55,7 @@ class PeriodPlanRepository:
                 PeriodPlanJob.tariff_group.is_(None) if group is None else PeriodPlanJob.tariff_group == group,
                 PeriodPlanJob.tariff_dynamic.is_(None) if dynamic is None else PeriodPlanJob.tariff_dynamic == dynamic,
             )
-            .order_by(PeriodPlanJob.created_at.desc())
+            .order_by((PeriodPlanJob.status == PeriodPlanJob.FAILED).asc(), PeriodPlanJob.created_at.desc())
             .limit(1)
         ).scalar_one_or_none()
 

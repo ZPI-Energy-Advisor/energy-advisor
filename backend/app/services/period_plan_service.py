@@ -142,18 +142,22 @@ class PeriodPlanService:
         return TariffChoice(group=group, dynamic=dynamic)
 
     def get(self, user: User, file_id: UUID, first: date, last: date, tariff: TariffChoice) -> PeriodPlanOut | None:
-        job = self._job(user.id, file_id, first, last, tariff)
+        """Wynik dla obecnych danych wejściowych, a bez niego ostatni (nieaktualny) wynik tego okresu i taryfy."""
+        key = self.repository.inputs_key(user.id)
+        job = self._job(user.id, file_id, first, last, tariff, key) or self._job(user.id, file_id, first, last, tariff)
         if job is None:
             return None
-        return self.out(job, self.repository.inputs_key(user.id))
+        return self.out(job, key)
 
     def start(self, user: User, file_id: UUID, first: date, last: date, tariff: TariffChoice,
               restart: bool = False) -> tuple[PeriodPlanOut, bool]:
         """Zlecenie dla okresu: gotowe albo liczone zostaje, przerwane wznawiamy, a nowe dane wejściowe
         (albo `restart`) liczą od nowa. Zwraca też, czy trzeba uruchomić liczenie w tle."""
         key = self.repository.inputs_key(user.id)
-        job = self._job(user.id, file_id, first, last, tariff)
-        if job is not None and job.inputs_key == key and not restart:
+        # Wynik policzony z tymi samymi danymi (np. po powrocie do wcześniejszego profilu) wraca od razu, nawet gdy
+        # w międzyczasie powstało zlecenie z innymi danymi.
+        job = self._job(user.id, file_id, first, last, tariff, key)
+        if job is not None and not restart:
             state = self._status(job)
             if state in (PeriodPlanJob.DONE, PeriodPlanJob.RUNNING):
                 return self.out(job, key), False
@@ -167,9 +171,9 @@ class PeriodPlanService:
         ))
         return self.out(job, key), True
 
-    def _job(self, user_id: UUID, file_id: UUID, first: date, last: date, tariff: TariffChoice):
+    def _job(self, user_id: UUID, file_id: UUID, first: date, last: date, tariff: TariffChoice, key: str | None = None):
         group = tariff.group.value if tariff.group else None
-        return self.repository.latest(user_id, file_id, first, last, group, tariff.dynamic)
+        return self.repository.latest(user_id, file_id, first, last, group, tariff.dynamic, key)
 
     @staticmethod
     def _status(job: PeriodPlanJob) -> str:

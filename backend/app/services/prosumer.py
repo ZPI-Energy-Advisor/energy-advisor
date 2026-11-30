@@ -40,6 +40,17 @@ class ExportValuation:
             and not self.market.rcem_published(day)
         )
 
+    def quarter_price(self, slot: datetime) -> float | None:
+        """Wartość kWh oddanej w kwadransie (UTC) tak jak w rachunku taryfy (net-billing); None bez ceny
+        albo przy net-meteringu."""
+        if self.net_metering:
+            return None
+        price_type = self.profile.pv_config.type_of_price or TypeOfMarketEnergyEnum.RCE
+        try:
+            return PVBalancingEngine(self.market).get_price_for_pv_energy(_naive_local(slot), price_type)
+        except ValueError:
+            return None
+
     def hour_price(self, hour: datetime, purchase_price: float) -> tuple[float | None, bool]:
         """Wartość kWh oddanej w godzinie zaczętej o `hour` (UTC) i czy to szacunek; None bez żadnej ceny."""
         if self.net_metering:
