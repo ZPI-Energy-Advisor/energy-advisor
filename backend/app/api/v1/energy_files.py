@@ -2,9 +2,15 @@ from datetime import date
 from enum import Enum
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
-from app.api.v1.deps import get_authenticated_user, get_device_usage_service, get_energy_file_service
+from app.api.v1.deps import (
+    get_authenticated_user,
+    get_device_usage_service,
+    get_energy_file_service,
+    get_period_plan_service,
+    get_plan_factory,
+)
 from app.models.EnergyDataFile import EnergyDataFile
 from app.models.User import User
 from app.schemas.energy_file import (
@@ -16,11 +22,13 @@ from app.schemas.energy_file import (
 from app.schemas.calculation import TariffChoice
 from app.schemas.device_usage import DeviceUsageGroupBy, DeviceUsageResolution, DeviceUsageResponse
 from app.schemas.other import TariffTypeEnum
+from app.schemas.period_plan import PeriodPlanOut
 from app.schemas.schedule import ScheduleResponse
 from app.schemas.tariff_comparison import TariffComparisonResponse
 from app.services.device_usage_service import DeviceUsageService
 from app.services.dynamic_price_service import DynamicTariffNotFoundError
 from app.services.energy_file_service import EnergyFileService
+from app.services.period_plan_service import PeriodPlanService, run_in_background
 
 
 
@@ -166,6 +174,57 @@ def get_energy_file_schedule(
         )
     except DynamicTariffNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+
+
+def _period_tariff(tariff: TariffTypeEnum | None, dynamic: bool | None) -> TariffChoice:
+    if tariff == TariffTypeEnum.DYNAMIC:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Podaj grupę taryfową (np. G12), a umowę z ceną dynamiczną parametrem dynamic.",
+        )
+    return TariffChoice(group=tariff, dynamic=dynamic)
+
+
+@router.get("/{file_id}/ideal-period", response_model=PeriodPlanOut | None)
+def get_ideal_period(
+    file_id: UUID,
+    date_from: date | None = DATE_FROM_QUERY,
+    date_to: date | None = DATE_TO_QUERY,
+    tariff: TariffTypeEnum | None = Query(None, description="Grupa taryfowa zamiast tej z profilu."),
+    dynamic: bool | None = Query(None, description="Umowa z ceną dynamiczną zamiast ustawienia z profilu."),
+    user: User = Depends(get_authenticated_user),
+    files: EnergyFileService = Depends(get_energy_file_service),
+    service: PeriodPlanService = Depends(get_period_plan_service),
+):
+    """Optymalizacja okresu (ZP-155): ostatnie zlecenie planów idealnych dni okresu z postępem i wynikiem."""
+    energy_file = files.own_devices_file(file_id, user.id)
+    first, last = service.period(energy_file.data_start, energy_file.data_end, date_from, date_to)
+    return service.get(user, file_id, first, last, service.resolve(user.id, _period_tariff(tariff, dynamic)))
+
+
+@router.post("/{file_id}/ideal-period", response_model=PeriodPlanOut, status_code=status.HTTP_202_ACCEPTED)
+def start_ideal_period(
+    file_id: UUID,
+    background_tasks: BackgroundTasks,
+    date_from: date | None = DATE_FROM_QUERY,
+    date_to: date | None = DATE_TO_QUERY,
+    tariff: TariffTypeEnum | None = Query(None, description="Grupa taryfowa zamiast tej z profilu."),
+    dynamic: bool | None = Query(None, description="Umowa z ceną dynamiczną zamiast ustawienia z profilu."),
+    restart: bool = Query(False, description="Policz od nowa, także gdy jest gotowy wynik."),
+    user: User = Depends(get_authenticated_user),
+    files: EnergyFileService = Depends(get_energy_file_service),
+    service: PeriodPlanService = Depends(get_period_plan_service),
+    plan_factory=Depends(get_plan_factory),
+):
+    """Zleca plan idealny każdego dnia okresu w tle. Gotowy wynik dla tych samych danych wraca od razu,
+    a przerwane liczenie wznawia się od brakującego dnia."""
+    energy_file = files.own_devices_file(file_id, user.id)
+    first, last = service.period(energy_file.data_start, energy_file.data_end, date_from, date_to)
+    choice = service.resolve(user.id, _period_tariff(tariff, dynamic))
+    job, launch = service.start(user, file_id, first, last, choice, restart=restart)
+    if launch:
+        background_tasks.add_task(run_in_background, job.id, user.id, choice, plan_factory)
+    return job
 
 
 @router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

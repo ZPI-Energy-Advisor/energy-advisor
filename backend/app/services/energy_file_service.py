@@ -622,6 +622,16 @@ class EnergyFileService:
             # Urządzenia obecne tylko w tym pliku zniknęły z domu, więc hub zatrzymuje ich mikroserwisy.
             self.home_service.sync_after_change(user)
 
+    def own_devices_file(self, file_id: UUID, user_id: UUID) -> EnergyDataFile:
+        """Plik urządzeń użytkownika (optymalizacja okresu, ZP-155); inny plik albo cudzy daje błąd."""
+        energy_file = self._get_own_file(file_id, user_id)
+        if energy_file.source_type != EnergyDataFile.SOURCE_DEVICES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Optymalizacja działa tylko dla plików urządzeń.",
+            )
+        return energy_file
+
     def _get_own_file(self, file_id: UUID, user_id: UUID) -> EnergyDataFile:
         # Cudzy plik zwraca 404 tak samo jak nieistniejący - nie zdradzamy, że istnieje.
         energy_file = self.file_repository.get_by_id_for_user(file_id, user_id)

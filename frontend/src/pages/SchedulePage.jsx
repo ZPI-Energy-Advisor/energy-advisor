@@ -1,47 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { FiCalendar, FiChevronLeft, FiChevronRight, FiShuffle } from "react-icons/fi";
+import { useCallback, useEffect, useState } from "react";
+import { FiCalendar, FiRefreshCw, FiShuffle } from "react-icons/fi";
 import apiClient from "../api/client";
 import DateRangePicker from "../components/DateRangePicker";
-import ScheduleDayChart from "../components/ScheduleDayChart";
 import DataContextBar from "../components/DataContextBar";
+import HouseBillTable from "../components/HouseBillTable";
+import MoreInfo from "../components/MoreInfo";
 import { useEnergyFiles } from "../hooks/useEnergyFiles";
 import { randomDay, rangeText, weekdayName } from "../utils/dateRange";
 import { SOURCE_TYPE_DEVICES, getApiErrorMessage, isAggregateSource } from "../utils/energyFiles";
-import { daySummaries, fixedDevices, flexibleActions } from "../utils/historicalSchedule";
-import { describeBreakdown } from "../utils/tariffs";
-import MoreInfo from "../components/MoreInfo";
-import {
-  choiceLabel,
-  dynamicAllowed,
-  flatTariffNote,
-  isNetMetering,
-  profileChoice,
-  sameChoice,
-} from "../utils/tariffChoice";
-import {
-  afterRanges,
-  clockRange,
-  conflictText,
-  dayOf,
-  formatDayMonth,
-  formatMoment,
-  formatPln,
-  isConflict,
-  missingPricesNote,
-  visibleDays,
-} from "../utils/schedule";
-import { formatKwh, formatPercent, formatRate } from "../utils/format";
-import { CARD, ICON_BUTTON, TABLE, TABLE_BODY, TABLE_HEAD, TD, TD_NUMBER, TH, TH_NUMBER, WIDE_TABLE, alertClass, buttonClass } from "../components/uiStyles";
-import ActionCards from "../components/ActionCards";
-import { useIsPhone } from "../hooks/useMediaQuery";
+import { choiceLabel, dynamicAllowed, isNetMetering, profileChoice, sameChoice } from "../utils/tariffChoice";
+import { formatDayMonth, formatPln } from "../utils/schedule";
+import { formatPercent } from "../utils/format";
+import { CARD, TABLE, TABLE_BODY, TABLE_HEAD, TD, TD_NUMBER, TH, TH_NUMBER, alertClass, buttonClass } from "../components/uiStyles";
 
 const PRESET_BUTTON = buttonClass("secondary", "sm");
-const NOTE = alertClass("warning");
+const POLL_MS = 2000;
+const DAYS_PER_MONTH = 30.4;
+const MONTHS = [
+  "styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec",
+  "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień",
+];
 
-const dayOfAction = (isoTime) => formatDayMonth(isoTime.slice(0, 10));
 const percent = (saved, before) => (before > 0 ? formatPercent(saved / before) : undefined);
-const kwhText = formatKwh;
+const monthName = (month) => `${MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+const stamp = (iso) =>
+  new Date(iso).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 function StatTile({ label, value, hint, accent = false }) {
   return (
@@ -122,220 +105,169 @@ function TariffPicker({ options, choice, fromProfile, netMetering, onChange }) {
   );
 }
 
-function MovedTable({ actions }) {
-  const isPhone = useIsPhone();
-  if (!actions.length) {
-    return <p className="text-sm text-gray-500">Tego dnia żadne urządzenie nie zmieniło godzin: nie było taniej.</p>;
-  }
-  if (isPhone) {
-    return (
-      <ActionCards
-        ariaLabel="Przesunięte urządzenia"
-        labels={{ before: "Przed", after: "Po" }}
-        items={actions.map((action) => ({
-          key: action.action_id,
-          name: action.device_name,
-          program: action.program_name,
-          before: clockRange(action.original_start, action.original_end),
-          after: afterRanges(action, { withDay: dayOf(action.start) !== dayOf(action.original_start) }),
-          costBefore: action.cost_before,
-          costAfter: action.cost_after,
-        }))}
-      />
-    );
-  }
+function Progress({ job }) {
+  const share = job.days_total ? job.days_done / job.days_total : 0;
   return (
-    <div className="overflow-x-auto">
-      <table className={WIDE_TABLE}>
-        <thead className={TABLE_HEAD}>
-          <tr>
-            <th scope="col" className={TH}>Urządzenie</th>
-            <th scope="col" className={TH}>Przed</th>
-            <th scope="col" className={TH}>Po</th>
-            <th scope="col" className={TH_NUMBER}>Koszt przed</th>
-            <th scope="col" className={TH_NUMBER}>Koszt po</th>
-          </tr>
-        </thead>
-        <tbody className={TABLE_BODY}>
-          {actions.map((action) => (
-            <tr key={action.action_id}>
-              <td className={TD}>
-                {action.device_name}
-                {action.program_name && <span className="text-gray-500"> · {action.program_name}</span>}
-              </td>
-              <td className={`${TD} whitespace-nowrap`}>{clockRange(action.original_start, action.original_end)}</td>
-              {/* Data, gdy akcja po optymalizacji zaczyna się innej doby niż w pliku (np. auto po północy). */}
-              <td className={TD}>{afterRanges(action, { withDay: dayOf(action.start) !== dayOf(action.original_start) })}</td>
-              <td className={TD_NUMBER}>{formatPln(action.cost_before)}</td>
-              <td className={TD_NUMBER}>{formatPln(action.cost_after)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// Wyniki dzień po dniu: jeden wykres naraz, strzałki i pasek dni z oszczędnością.
-function DayBrowser({ days, index, onSelect, summaries, actions, prices, dateTo, browserRef }) {
-  const day = days[index];
-  const savings = Object.fromEntries(summaries.map((summary) => [summary.day, summary.saving]));
-  const moved = actions.filter((action) => action.status === "moved" && dayOf(action.original_start) === day);
-
-  return (
-    <section ref={browserRef} className="space-y-4" aria-label="Wyniki dzień po dniu">
-      {days.length > 1 && (
-        <div className={`${CARD} space-y-3`}>
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              className={ICON_BUTTON}
-              aria-label="Poprzedni dzień"
-              disabled={index === 0}
-              onClick={() => onSelect(index - 1)}
-            >
-              <FiChevronLeft aria-hidden="true" />
-            </button>
-            <div className="text-center">
-              <p className="font-semibold text-gray-900">
-                {formatDayMonth(day)}, {weekdayName(day)}
-              </p>
-              <p className="text-xs text-gray-500">Dzień {index + 1} z {days.length}</p>
-            </div>
-            <button
-              type="button"
-              className={ICON_BUTTON}
-              aria-label="Następny dzień"
-              disabled={index === days.length - 1}
-              onClick={() => onSelect(index + 1)}
-            >
-              <FiChevronRight aria-hidden="true" />
-            </button>
-          </div>
-          <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Dni okresu">
-            {days.map((item, position) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={position === index}
-                className={`shrink-0 rounded-md border px-3 py-1.5 text-xs text-left ${
-                  position === index
-                    ? "border-emerald-600 bg-emerald-50 text-emerald-900"
-                    : "border-gray-200 text-gray-700 hover:bg-gray-50"
-                }`}
-                onClick={() => onSelect(position)}
-              >
-                <span className="block font-semibold">{formatDayMonth(item)}</span>
-                <span className="block text-gray-500">
-                  {savings[item] != null ? formatPln(savings[item]) : "dokończenie"}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <ScheduleDayChart day={day} actions={actions} prices={prices} isTail={day > dateTo} />
-
-      {day <= dateTo && (
-        <div className={CARD}>
-          <h3 className="font-semibold text-gray-900 mb-2">Przesunięte urządzenia</h3>
-          <MovedTable actions={moved} />
-        </div>
-      )}
+    <section className={`${CARD} space-y-2`} aria-label="Postęp liczenia">
+      <p className="text-sm text-gray-700">
+        Liczę plan idealny każdego dnia: <span className="font-semibold">{job.days_done} z {job.days_total}</span> dni.
+      </p>
+      <div
+        className="h-2 w-full overflow-hidden rounded-full bg-gray-100"
+        role="progressbar"
+        aria-valuenow={job.days_done}
+        aria-valuemin={0}
+        aria-valuemax={job.days_total}
+      >
+        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${Math.round(share * 100)}%` }} />
+      </div>
+      <p className="text-xs text-gray-500">
+        Liczymy w tle: możesz zamknąć ten ekran i wrócić później, wynik się zapisze. Poniżej wynik z policzonych już dni.
+      </p>
     </section>
   );
 }
 
-function DaySummaryTable({ summaries, onSelect }) {
-  const total = summaries.reduce(
-    (sum, item) => ({ moved: sum.moved + item.moved, before: sum.before + item.before, after: sum.after + item.after }),
-    { moved: 0, before: 0, after: 0 },
-  );
+function MonthTable({ months }) {
   return (
-    <section className={CARD} aria-label="Podsumowanie okresu">
-      <h3 className="font-semibold text-gray-900">Podsumowanie okresu</h3>
-      <p className="text-xs text-gray-500 mb-3">
-        Koszt urządzeń, które można przesuwać (bez urządzeń stałych i opłat stałych). Kliknij dzień, żeby zobaczyć wykres.
-      </p>
-      <div className="max-h-96 overflow-auto">
+    <section className={CARD} aria-label="Miesiące">
+      <h3 className="font-semibold text-gray-900 mb-2">Miesiąc po miesiącu</h3>
+      <div className="overflow-x-auto">
         <table className={TABLE}>
-          <thead className={`${TABLE_HEAD} sticky top-0`}>
+          <thead className={TABLE_HEAD}>
             <tr>
-              <th scope="col" className={TH}>Dzień</th>
-              <th scope="col" className={TH_NUMBER}>Przesunięte</th>
-              <th scope="col" className={TH_NUMBER}>Koszt przed</th>
-              <th scope="col" className={TH_NUMBER}>Koszt po</th>
+              <th scope="col" className={TH}>Miesiąc</th>
+              <th scope="col" className={TH_NUMBER}>Dni</th>
+              <th scope="col" className={TH_NUMBER}>Bez planu</th>
+              <th scope="col" className={TH_NUMBER}>Z planem</th>
               <th scope="col" className={TH_NUMBER}>Oszczędność</th>
             </tr>
           </thead>
           <tbody className={TABLE_BODY}>
-            {summaries.map((item, position) => (
-              <tr
-                key={item.day}
-                className="cursor-pointer hover:bg-emerald-50"
-                onClick={() => onSelect(position)}
-              >
-                <td className={`${TD} whitespace-nowrap`}>
-                  <button type="button" className="text-left hover:underline">
-                    {formatDayMonth(item.day)}, {weekdayName(item.day)}
-                  </button>
+            {months.map((month) => (
+              <tr key={month.month}>
+                <td className={TD}>{monthName(month.month)}</td>
+                <td className={TD_NUMBER}>{month.days}</td>
+                <td className={TD_NUMBER}>{formatPln(month.before)}</td>
+                <td className={TD_NUMBER}>{formatPln(month.after)}</td>
+                <td className={`${TD_NUMBER} font-medium text-emerald-700`}>
+                  {formatPln(month.saving)}
+                  {percent(month.saving, month.before) && (
+                    <span className="ml-1 text-xs font-normal text-gray-500">({percent(month.saving, month.before)})</span>
+                  )}
                 </td>
-                <td className={TD_NUMBER}>{item.moved}</td>
-                <td className={TD_NUMBER}>{formatPln(item.before)}</td>
-                <td className={TD_NUMBER}>{formatPln(item.after)}</td>
-                <td className={`${TD_NUMBER} font-medium text-emerald-700`}>{formatPln(item.saving)}</td>
               </tr>
             ))}
           </tbody>
-          <tfoot className="sticky bottom-0 bg-white border-t border-gray-200 font-semibold text-gray-900">
-            <tr>
-              <td className={TD}>Razem</td>
-              <td className={TD_NUMBER}>{total.moved}</td>
-              <td className={TD_NUMBER}>{formatPln(total.before)}</td>
-              <td className={TD_NUMBER}>{formatPln(total.after)}</td>
-              <td className="p-2 text-right whitespace-nowrap text-emerald-700">{formatPln(total.before - total.after)}</td>
-            </tr>
-          </tfoot>
         </table>
       </div>
     </section>
   );
 }
 
-function FixedDevicesNote({ devices }) {
-  if (!devices.length) return null;
+function DayTable({ days, basis }) {
+  const amounts = (day) =>
+    basis === "house" && day.house ? [day.house.cost_before, day.house.cost_after] : [day.cost_before, day.cost_after];
   return (
-    <details className="p-3 text-sm text-gray-700 bg-gray-50 rounded-lg">
-      <summary className="cursor-pointer">
-        Urządzenia stałe ({devices.length}) zostają o swoich godzinach, więc nie pokazujemy ich na wykresach.
-      </summary>
-      <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
-        {devices.map((device) => (
-          <li key={device.deviceId} className="flex justify-between gap-3">
-            <span>{device.name}</span>
-            <span className="text-gray-500">{kwhText(device.energy)}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-2 text-xs text-gray-500">Liczą się w rachunku przed i po, tak samo w obu.</p>
-    </details>
+    <section className={CARD} aria-label="Dni okresu">
+      <h3 className="font-semibold text-gray-900">Dzień po dniu</h3>
+      <p className="text-xs text-gray-500 mb-3">Te same kwoty pokaże plan idealny dnia: Plan na jutro → Wybrany dzień.</p>
+      <div className="max-h-96 overflow-auto">
+        <table className={TABLE}>
+          <thead className={`${TABLE_HEAD} sticky top-0`}>
+            <tr>
+              <th scope="col" className={TH}>Dzień</th>
+              <th scope="col" className={TH_NUMBER}>Bez planu</th>
+              <th scope="col" className={TH_NUMBER}>Z planem</th>
+              <th scope="col" className={TH_NUMBER}>Oszczędność</th>
+            </tr>
+          </thead>
+          <tbody className={TABLE_BODY}>
+            {days.map((day) => {
+              const label = `${formatDayMonth(day.date)}, ${weekdayName(day.date)}`;
+              if (day.error) {
+                return (
+                  <tr key={day.date}>
+                    <td className={`${TD} whitespace-nowrap`}>{label}</td>
+                    <td className={`${TD} text-xs text-gray-500`} colSpan={3}>{day.error}</td>
+                  </tr>
+                );
+              }
+              const [before, after] = amounts(day);
+              return (
+                <tr key={day.date}>
+                  <td className={`${TD} whitespace-nowrap`}>{label}</td>
+                  <td className={TD_NUMBER}>{formatPln(before)}</td>
+                  <td className={TD_NUMBER}>{formatPln(after)}</td>
+                  <td className={`${TD_NUMBER} font-medium text-emerald-700`}>{formatPln(before - after)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
-// Optymalizacja historyczna: ile dałoby przesunięcie urządzeń z pliku na tańsze godziny w przeszłym okresie.
+function PeriodResult({ job }) {
+  const { summary } = job;
+  const house = summary.basis === "house";
+  const perDay = summary.saving_per_day;
+  const amountHint = house ? "do zapłaty po odjęciu depozytu" : "koszt urządzeń z planu";
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <StatTile label={house ? "Cały dom bez planu" : "Urządzenia bez planu"} value={formatPln(summary.before)} hint={amountHint} />
+        <StatTile
+          label={house ? "Cały dom z planem idealnym" : "Urządzenia z planem idealnym"}
+          value={formatPln(summary.after)}
+          hint={amountHint}
+        />
+        <StatTile label="Oszczędność" value={formatPln(summary.saving)} hint={percent(summary.saving, summary.before)} accent />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <StatTile label="Średnio dziennie" value={perDay != null ? formatPln(perDay) : "–"} accent />
+        <StatTile
+          label="Średnio miesięcznie"
+          value={perDay != null ? formatPln(perDay * DAYS_PER_MONTH) : "–"}
+          hint="średnia dzienna × 30,4 dnia"
+          accent
+        />
+        <StatTile
+          label="Policzone dni"
+          value={summary.days_counted}
+          hint={summary.days_skipped ? `${summary.days_skipped} dni bez planu (np. brak cen)` : undefined}
+        />
+      </div>
+      {summary.house && (
+        <HouseBillTable
+          house={summary.house}
+          exportKwh={{ before: summary.house.export_kwh_before, after: summary.house.export_kwh_after }}
+          footnote="Suma planów idealnych dni okresu (każda doba z nocą do 6:00), sama energia (bez opłat miesięcznych). Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23."
+        />
+      )}
+      {summary.months.length > 1 && <MonthTable months={summary.months} />}
+      <DayTable days={job.days} basis={summary.basis} />
+    </>
+  );
+}
+
+function startLabel(job) {
+  if (!job) return "Policz plan idealny okresu";
+  if (job.status === "interrupted") return "Dokończ liczenie";
+  if (job.outdated) return "Przelicz z nowymi danymi";
+  return "Policz ponownie";
+}
+
+// Optymalizacja okresu (ZP-155): plan idealny każdego dnia okresu, liczony w tle; te same kwoty co w planerze.
 function SchedulePage() {
   const { selectedFile } = useEnergyFiles();
-  // Zakres dotyczy pliku, dla którego został wybrany; nowy plik zaczyna od swojej pierwszej doby.
+  // Zakres dotyczy pliku, dla którego został wybrany; nowy plik zaczyna od całego swojego okresu.
   const [range, setRange] = useState(null);
-  const [schedule, setSchedule] = useState(null);
+  const [job, setJob] = useState(null);
   const [error, setError] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [dayIndex, setDayIndex] = useState(0);
-  const browserRef = useRef(null);
-  const resultsRef = useRef(null);
-  // Taryfa z profilu i taryfy operatora do wyboru; bez nich ekran liczy według profilu, bez wyboru taryfy.
+  const [isStarting, setIsStarting] = useState(false);
   const [tariffs, setTariffs] = useState(null);
   const [choice, setChoice] = useState(null);
 
@@ -357,82 +289,77 @@ function SchedulePage() {
   }, []);
 
   const tariffChoice = choice ?? tariffs?.fromProfile ?? null;
-
-  // Po policzeniu przewijamy do wyników, żeby było widać, że pojawiły się pod kalendarzem.
-  useEffect(() => {
-    if (schedule) resultsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  }, [schedule]);
-
   const fileRange = range?.fileId === selectedFile?.id ? range : null;
   const dateFrom = fileRange?.from ?? selectedFile?.data_start ?? "";
-  const dateTo = fileRange?.to ?? selectedFile?.data_start ?? "";
-  const shown = schedule?.fileId === selectedFile?.id ? schedule : null;
-  const shownError = error && error.fileId === selectedFile?.id ? error.message : null;
-  // Optymalizacja przesuwa akcje urządzeń, więc ma sens tylko dla pojedynczego pliku urządzeń.
+  const dateTo = fileRange?.to ?? selectedFile?.data_end ?? "";
   const isDevicesFile =
     selectedFile && !isAggregateSource(selectedFile.id) && selectedFile.source_type === SOURCE_TYPE_DEVICES;
+  const fileId = isDevicesFile ? selectedFile.id : null;
+  const query = JSON.stringify([fileId, dateFrom, dateTo, tariffChoice?.group ?? null, tariffChoice?.dynamic ?? null]);
 
   const changeRange = (changes) => setRange({ fileId: selectedFile.id, from: dateFrom, to: dateTo, ...changes });
 
-  const loadSchedule = async (tariff = tariffChoice) => {
-    setIsLoading(true);
-    setError(null);
+  const params = useCallback(() => {
+    const [, from, to, group, dynamic] = JSON.parse(query);
+    return { from, to, ...(group ? { tariff: group, dynamic } : {}) };
+  }, [query]);
+
+  const load = useCallback(() => {
+    if (!fileId || !dateFrom || !dateTo) return;
+    apiClient
+      .get(`/energy-files/${fileId}/ideal-period`, { params: params() })
+      .then(({ data }) => {
+        setJob(data ? { ...data, query } : null);
+        setError(null);
+      })
+      .catch((loadError) => {
+        setJob(null);
+        setError({ message: getApiErrorMessage(loadError, "Nie udało się wczytać optymalizacji."), query });
+      });
+  }, [fileId, dateFrom, dateTo, params, query]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const shown = job?.query === query ? job : null;
+  const running = shown?.status === "running";
+
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(load, POLL_MS);
+    return () => clearInterval(timer);
+  }, [running, load]);
+
+  const start = async (restart) => {
+    setIsStarting(true);
     try {
-      const { data } = await apiClient.get(`/energy-files/${selectedFile.id}/schedule`, {
-        params: { from: dateFrom, to: dateTo, ...(tariff ? { tariff: tariff.group, dynamic: tariff.dynamic } : {}) },
+      const { data } = await apiClient.post(`/energy-files/${fileId}/ideal-period`, null, {
+        params: { ...params(), ...(restart ? { restart: true } : {}) },
       });
-      setSchedule({ ...data, fileId: selectedFile.id });
-      setDayIndex(0);
-    } catch (loadError) {
-      setSchedule(null);
-      setError({
-        message: getApiErrorMessage(loadError, "Nie udało się policzyć optymalizacji."),
-        fileId: selectedFile.id,
-      });
+      setJob({ ...data, query });
+      setError(null);
+    } catch (startError) {
+      setError({ message: getApiErrorMessage(startError, "Nie udało się zlecić optymalizacji."), query });
     } finally {
-      setIsLoading(false);
+      setIsStarting(false);
     }
   };
 
-  const selectDay = (index, scroll = false) => {
-    setDayIndex(index);
-    if (scroll) browserRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  };
-
-  // Pełny rachunek przed i po (jak w Analizie taryf); bez niego koszt samych akcji urządzeń.
-  const hasBills = shown?.bill_before != null && shown?.bill_after != null;
-  const before = shown ? (hasBills ? shown.bill_before : shown.cost_before) : 0;
-  const after = shown ? (hasBills ? shown.bill_after : shown.cost_after) : 0;
-  const saved = before - after;
-  const flexible = shown ? flexibleActions(shown.actions) : [];
-  const conflicts = flexible.filter(isConflict);
-  const missingPrices = shown ? missingPricesNote(shown.missing_price_actions, shown.missing_price_days) : null;
-  const days = shown ? visibleDays(shown.date_from, shown.date_to, flexible) : [];
-  const summaries = shown ? daySummaries(shown.actions, shown.date_from, shown.date_to) : [];
-  const shownChoice = shown?.tariff_group ? { group: shown.tariff_group, dynamic: shown.tariff_dynamic } : null;
-  const shownFromProfile = !tariffs || !shownChoice || sameChoice(shownChoice, tariffs.fromProfile);
-  // Taryfę dynamiczną podpowiadamy z przyciskiem tylko wtedy, gdy da się ją policzyć (sprzedawca, bez net-meteringu).
-  const canTryDynamic = Boolean(
-    shown && tariffs && dynamicAllowed(tariffs.options, shown.tariff_group, tariffs.netMetering),
-  );
-  const flatNote = flatTariffNote(shown, !tariffs || canTryDynamic);
+  const shownError = error?.query === query ? error.message : null;
+  const canStart = !running && (!shown || shown.status !== "done" || shown.outdated);
   const resultLabel = shown
-    ? [shownChoice ? choiceLabel(shownChoice) : null, rangeText(shown.date_from, shown.date_to)].filter(Boolean).join(" · ")
+    ? [tariffChoice ? choiceLabel(tariffChoice) : null, rangeText(shown.date_from, shown.date_to)].filter(Boolean).join(" · ")
     : "";
-  const tryDynamic = () => {
-    const dynamicChoice = { group: shown.tariff_group, dynamic: true };
-    setChoice(dynamicChoice);
-    loadSchedule(dynamicChoice);
-  };
 
   return (
     <div className="max-w-5xl mx-auto">
       <DataContextBar
         title="Optymalizacja"
         showRange={false}
-        subtitle="Sprawdź, ile zaoszczędziłbyś w wybranym okresie z przeszłości, gdyby pralka, zmywarka czy ładowanie auta
-          pracowały w najtańszych godzinach. Bierzemy prawdziwe zużycie z pliku urządzeń i przesuwamy tylko to, co
-          da się przesunąć, w dozwolonych godzinach. Reszta domu zostaje bez zmian."
+        subtitle="Sprawdź, ile zaoszczędziłbyś w wybranym okresie z przeszłości z planem idealnym na każdy dzień: tym samym,
+          który pokazuje planer dla wybranego dnia (urządzenia z planu, reszta domu i prąd z paneli). Liczymy w tle i
+          zapisujemy wynik, więc po policzeniu otwiera się od razu."
       />
 
       {!isDevicesFile ? (
@@ -440,7 +367,6 @@ function SchedulePage() {
           Wybierz u góry pojedynczy plik urządzeń, aby zobaczyć optymalizację.
         </p>
       ) : !selectedFile.data_start || !selectedFile.data_end ? (
-        // Plik bez odczytów nie ma okresu: kalendarz i „Losowy dzień” nie mają z czego wybierać.
         <p className="p-4 text-sm text-gray-600 bg-white rounded-lg border border-gray-100">
           Ten plik urządzeń nie ma odczytów zużycia, więc nie ma okresu do optymalizacji. Wybierz inny plik.
         </p>
@@ -491,146 +417,78 @@ function SchedulePage() {
                     onChange={setChoice}
                   />
                 )}
-                <button
-                  type="button"
-                  onClick={() => loadSchedule()}
-                  disabled={isLoading || !dateFrom || !dateTo}
-                  className={`${buttonClass("primary", "lg")} w-full sm:w-auto`}
-                >
-                  {isLoading ? "Liczę..." : "Pokaż wynik"}
-                </button>
+                {canStart ? (
+                  <button
+                    type="button"
+                    onClick={() => start(Boolean(shown?.outdated) || shown?.status === "failed")}
+                    disabled={isStarting || !dateFrom || !dateTo}
+                    className={`${buttonClass("primary", "lg")} w-full sm:w-auto`}
+                  >
+                    {isStarting ? "Zlecam..." : startLabel(shown)}
+                  </button>
+                ) : (
+                  shown?.status === "done" && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600">
+                      <span>Policzone {stamp(shown.updated_at)}.</span>
+                      <button
+                        type="button"
+                        className={buttonClass("secondary", "sm")}
+                        disabled={isStarting}
+                        onClick={() => start(true)}
+                      >
+                        <FiRefreshCw aria-hidden="true" /> Przelicz ponownie
+                      </button>
+                    </div>
+                  )
+                )}
               </div>
             </div>
           </section>
 
           {shownError && (
-            <p className={alertClass("error")} role="alert">{shownError}</p>
+            <p className={alertClass("error")} role="alert">
+              {shownError}
+            </p>
           )}
+          {shown?.outdated && (
+            <p className={alertClass("warning")}>
+              Od policzenia zmieniły się pliki, profil albo ustawienia planu. Wynik poniżej jest z danych sprzed zmiany.
+            </p>
+          )}
+          {shown?.status === "interrupted" && (
+            <p className={alertClass("warning")}>
+              Liczenie zostało przerwane po {shown.days_done} z {shown.days_total} dni. Dokończ je, żeby mieć cały okres.
+            </p>
+          )}
+          {shown?.status === "failed" && (
+            <p className={alertClass("error")}>Liczenie nie powiodło się{shown.error ? `: ${shown.error}` : "."}</p>
+          )}
+          {running && <Progress job={shown} />}
 
-          {shown && (
+          {shown?.summary && (
             <>
-              <div ref={resultsRef} className="scroll-mt-4 space-y-2">
-                <p className="text-sm text-gray-700">
-                  Wynik dla: <span className="font-semibold">{resultLabel}</span>
-                  {shownChoice && shownFromProfile ? " (taryfa z profilu)" : ""}
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <StatTile label={hasBills ? "Rachunek przed" : "Koszt akcji przed"} value={formatPln(before)} />
-                <StatTile label={hasBills ? "Rachunek po" : "Koszt akcji po"} value={formatPln(after)} />
-                <StatTile label="Oszczędność" value={formatPln(saved)} hint={percent(saved, before)} accent />
-              </div>
-
-              {flatNote && (
-                <div className={NOTE} role="note">
-                  <p>{flatNote}</p>
-                  {canTryDynamic && (
-                    <button
-                      type="button"
-                      className="mt-2 rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 border border-amber-300 hover:bg-amber-100 disabled:opacity-50"
-                      disabled={isLoading}
-                      onClick={tryDynamic}
-                    >
-                      Sprawdź z ceną dynamiczną
-                    </button>
-                  )}
-                </div>
-              )}
-
+              <p className="text-sm text-gray-700">
+                Wynik dla: <span className="font-semibold">{resultLabel}</span>
+                {shown.pricing ? ` · ${shown.pricing}` : ""}
+              </p>
+              <PeriodResult job={shown} />
               <MoreInfo className="text-xs">
-                <p>
-                  {hasBills
-                    ? `Rachunek do zapłaty za ${rangeText(shown.date_from, shown.date_to)}${shown.bill_until ? ` z dokończeniem akcji do ${formatMoment(shown.bill_until)}` : ""}`
-                    : `${shown.bill_note ?? ""} Koszt akcji urządzeń`}{" "}
-                  przed i po przesunięciu urządzeń, według taryfy {shownFromProfile ? "z profilu" : "wybranej zamiast tej z profilu"}
-                  {shown.pricing ? `: ${shown.pricing}` : ""}.
-                  {shown.max_grid_kw != null && (
-                    <>
-                      {" "}Limit poboru z sieci: {String(shown.max_grid_kw).replace(".", ",")} kW (moc umowna z{" "}
-                      <Link to="/profile" className="underline">profilu</Link>).
-                    </>
-                  )}
-                </p>
-                {shown.price_breakdown && (
-                  <p>
-                    Średnia pełna cena kWh z sieci w okresie:{" "}
-                    {describeBreakdown(shown.price_breakdown, formatRate)}.
-                  </p>
-                )}
                 <ul className="list-disc pl-5 space-y-1">
-                    <li>
-                      {hasBills
-                        ? "Rachunek liczymy jak w Analizie taryf: z opłatami stałymi, fotowoltaiką i depozytem."
-                        : "Koszt akcji obejmuje energię, dystrybucję zmienną, opłaty za kWh i VAT, bez opłat stałych."}
-                    </li>
-                    {hasBills && shown.bill_until && (
-                      <li>
-                        Akcja zaczęta w okresie (np. nocne ładowanie auta) kończy się po jego końcu, więc rachunek obejmuje też
-                        zużycie domu do {formatMoment(shown.bill_until)} i opłaty stałe za tę dobę, przed i po optymalizacji tak
-                        samo. Dlatego może być wyższy niż w Analizie taryf za ten sam zakres.
-                      </li>
-                    )}
-                    <li>Godziny dobieramy po cenach kwadransów; przy zwykłej taryfie bez PV zysk daje tylko przejście do tańszej strefy.</li>
-                    <li>
-                      Gdy panele oddają nadwyżkę do sieci, zużycie w tym kwadransie kosztuje wartość tej energii, więc urządzenia
-                      chętnie trafiają na godziny produkcji.
-                    </li>
-                    <li>
-                      Ładowanie auta rozkładamy na najtańsze kwadranse między podłączeniem a wyjazdem, także z przerwami
-                      i po północy, jeśli auto stoi do rana.
-                    </li>
-                    <li>Wynik zakłada, że rano wiadomo, jakie urządzenia będą pracować danego dnia, więc pokazuje potencjał oszczędności.</li>
+                  <li>
+                    Każdy dzień to plan idealny z planera: urządzenia startują „bez planu” tak, jak w plikach, a plan
+                    przesuwa je w oknach z ustawień planu, z pogodą i produkcją paneli z archiwum.
+                  </li>
+                  <li>
+                    Pompa ciepła i bojler liczą się z modelu domu i zbiornika: bez planu termostat, z planem grzanie
+                    w tańszych godzinach przy tej samej temperaturze w domu i wodzie.
+                  </li>
+                  <li>
+                    Reszta domu to urządzenia stałe z plików tego dnia. Panele najpierw pokrywają ją, a nadwyżka idzie
+                    do depozytu po RCE × 1,23.
+                  </li>
+                  <li>Plany dni liczone tutaj nie zmieniają planów zapisanych w planerze.</li>
                 </ul>
               </MoreInfo>
-
-              {missingPrices && <p className={NOTE}>{missingPrices}</p>}
-              {shown.grid_limit_note && (
-                <p className={NOTE}>
-                  {shown.grid_limit_note}{" "}
-                  <Link to="/profile" className="font-semibold underline">Przejdź do profilu</Link>
-                </p>
-              )}
-              {shown.pv_note && (
-                <p className={NOTE}>
-                  {shown.pv_note}{" "}
-                  <Link to="/profile" className="font-semibold underline">Przejdź do profilu</Link>
-                </p>
-              )}
-              {conflicts.length > 0 && (
-                <ul className={`${NOTE} space-y-1`}>
-                  {conflicts.map((action) => (
-                    <li key={action.action_id}>
-                      <span className="font-medium">
-                        {action.device_name} ({dayOfAction(action.original_start)} {clockRange(action.original_start, action.original_end)}):
-                      </span>{" "}
-                      {conflictText(action, shown.max_grid_kw)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <FixedDevicesNote devices={fixedDevices(shown.actions)} />
-
-              <div className="flex flex-wrap gap-4 text-xs text-gray-600">
-                <span className="flex items-center gap-1.5"><i className="w-4 h-2.5 rounded-sm bg-gray-300" /> przed</span>
-                <span className="flex items-center gap-1.5"><i className="w-4 h-2.5 rounded-sm bg-emerald-500" /> po, przesunięte</span>
-                <span className="flex items-center gap-1.5"><i className="w-4 h-2.5 rounded-sm bg-gray-400" /> po, bez zmian</span>
-              </div>
-
-              {days.length > 0 && (
-                <DayBrowser
-                  days={days}
-                  index={Math.min(dayIndex, days.length - 1)}
-                  onSelect={selectDay}
-                  summaries={summaries}
-                  actions={flexible}
-                  prices={shown.prices}
-                  dateTo={shown.date_to}
-                  browserRef={browserRef}
-                />
-              )}
-
-              {summaries.length > 1 && <DaySummaryTable summaries={summaries} onSelect={(index) => selectDay(index, true)} />}
             </>
           )}
         </div>

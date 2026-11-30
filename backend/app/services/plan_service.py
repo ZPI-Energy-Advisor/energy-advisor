@@ -34,6 +34,7 @@ from app.parsers.devices import LOCAL_TIMEZONE
 from app.providers.prices.pse_provider import PseRcePriceProvider
 from app.repositories.day_plan_repository import DayPlanRepository
 from app.repositories.planning_repository import PlanningRepository
+from app.schemas.calculation import TariffChoice
 from app.schemas.day_plan import DayPlanOut, PlanItemOut
 from app.schemas.planning import PlanningDevice
 from app.schemas.schedule import ChargingPeriodOut, SchedulePriceOut
@@ -568,6 +569,12 @@ class PlanService:
 
     def create(self, user: User, plan_date: date | None = None) -> DayPlanOut:
         plan_date = plan_date or self.default_date()
+        plan = self.plan_repository.save(user.id, plan_date, self.compute(user, plan_date))
+        return self._out(plan)
+
+    def compute(self, user: User, plan_date: date, tariff: TariffChoice | None = None) -> dict:
+        """Treść planu doby bez zapisu (optymalizacja okresu liczy tak plany idealne dni). `tariff`: taryfa
+        wybrana zamiast tej z profilu."""
         past = plan_date < self.today()
         preferences = PlanningService(self.planning_repository, lambda: plan_date).get(user)
         enabled = [device for device in preferences.devices if device.preference.enabled]
@@ -581,7 +588,7 @@ class PlanService:
         )
 
         start, day_end, end = _at(plan_date, 0), _at(plan_date, DAY_MINUTES), _at(plan_date, PLAN_END_MINUTES)
-        pricing = self.price_service.for_user(user.id, start, end)
+        pricing = self.price_service.for_user(user.id, start, end, tariff=tariff)
         prices = dict(pricing.prices)
         self._require_day_prices(prices, plan_date, start, day_end, pricing.dynamic)
         approximate_from = self._approximate_night(prices, plan_date, day_end, end)
@@ -683,8 +690,7 @@ class PlanService:
             body["pv"] = pv.out()
             body["balance"] = pv.balance.to_json()
             body["house"] = self._house_bill(result, pv.balance)
-        plan = self.plan_repository.save(user.id, plan_date, body)
-        return self._out(plan)
+        return body
 
     def current(self, user: User) -> DayPlanOut | None:
         """Ostatni plan na jutro (`kind = tomorrow`, także plan demo na dziś albo jutro), a nie plan idealny dnia

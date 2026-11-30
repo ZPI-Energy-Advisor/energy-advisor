@@ -87,7 +87,7 @@ class FlatPrices:
         self.error: Exception | None = None
         self.calls: list[tuple] = []
 
-    def for_user(self, user_id, start_utc, end_utc, exports=None) -> SchedulePrices:
+    def for_user(self, user_id, start_utc, end_utc, exports=None, tariff=None) -> SchedulePrices:
         self.calls.append((user_id, start_utc, end_utc))
         if self.error:
             raise self.error

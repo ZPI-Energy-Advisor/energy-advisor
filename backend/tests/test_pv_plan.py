@@ -275,7 +275,7 @@ class _FlatPrices:
 
     dynamic = False
 
-    def for_user(self, user_id, start, end, exports=None):
+    def for_user(self, user_id, start, end, exports=None, tariff=None):
         prices, slot = {}, start
         while slot < end:
             prices[slot] = 1.0
