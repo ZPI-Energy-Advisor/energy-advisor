@@ -1,3 +1,4 @@
+# ruff: noqa: F811 (fikstury db, home i weather_cell są parametrami testów)
 """Optymalizacja okresu jako suma planów idealnych dni liczona w tle (ZP-155)."""
 
 from datetime import date, datetime, timedelta, timezone
