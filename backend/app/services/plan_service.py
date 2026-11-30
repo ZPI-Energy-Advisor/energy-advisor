@@ -682,6 +682,7 @@ class PlanService:
         if pv is not None:
             body["pv"] = pv.out()
             body["balance"] = pv.balance.to_json()
+            body["house"] = self._house_bill(result, pv.balance)
         plan = self.plan_repository.save(user.id, plan_date, body)
         return self._out(plan)
 
@@ -1269,6 +1270,30 @@ class PlanService:
             except (NoPvInstallationError, PvForecastUnavailableError):
                 production = {}
         return rest_of_home(fixed, flexible, readings, with_export, production, days)
+
+    @staticmethod
+    def _house_bill(result, balance: HouseBalance) -> dict:
+        """Rachunek całego domu w zakresie planu, czyli także urządzeń, których plan nie przesuwa (reszta domu:
+        w planie idealnym z plików tego dnia, w planie na jutro średnia z ostatnich dni), z prądem z paneli
+        i oddaniem do sieci."""
+        before = balance.bill(by_slot((item.original_start, item.original_profile_kwh) for item in result.actions))
+        after = balance.bill(by_slot((item.start, item.profile_kwh) for item in result.actions))
+        # Panele najpierw pokrywają resztę domu, więc jej zapłata za prąd z sieci jest ta sama bez planu i według planu,
+        # a urządzenia z planu płacą resztę.
+        rest_grid = balance.bill()[0]
+        return {
+            "rest_kwh": round(sum(balance.base.values()), 2),
+            "plan_kwh": round(sum(sum(item.profile_kwh) for item in result.actions), 2),
+            "rest_grid": round(rest_grid, 2),
+            "plan_grid_before": round(before[0] - rest_grid, 2),
+            "plan_grid_after": round(after[0] - rest_grid, 2),
+            "grid_before": round(before[0], 2),
+            "grid_after": round(after[0], 2),
+            "export_before": round(before[1], 2),
+            "export_after": round(after[1], 2),
+            "cost_before": round(before[0] - before[1], 2),
+            "cost_after": round(after[0] - after[1], 2),
+        }
 
     def _pv_costs(self, build: _Build, result, pv: "_PlanPv") -> None:
         """Koszty pozycji i planu z rachunku domu z PV (zamiast ceny kwadransu razy energia) i bilans paneli."""

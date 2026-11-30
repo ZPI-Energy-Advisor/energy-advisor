@@ -214,6 +214,23 @@ class PlanPvOut(BaseModel):
     hours: list[PlanPvHourOut] = []
 
 
+class PlanHouseOut(BaseModel):
+    # Plan z panelami: rachunek całego domu (reszta domu i urządzenia z planu) bez planu i według planu:
+    # zapłata za prąd z sieci, wartość oddania do depozytu i rachunek po odjęciu depozytu.
+    rest_kwh: float
+    plan_kwh: float
+    # Zapłata za prąd z sieci w podziale: reszta domu (panele pokrywają ją najpierw) i urządzenia z planu.
+    rest_grid: float
+    plan_grid_before: float
+    plan_grid_after: float
+    grid_before: float
+    grid_after: float
+    export_before: float
+    export_after: float
+    cost_before: float
+    cost_after: float
+
+
 class DayPlanOut(BaseModel):
     id: UUID
     plan_date: date
@@ -246,6 +263,7 @@ class DayPlanOut(BaseModel):
     water_heaters: list[WaterHeaterPlanOut] = []
     heat_pumps: list[HeatPumpPlanOut] = []
     pv: PlanPvOut | None = None
+    house: PlanHouseOut | None = None
     weather: PlanWeatherOut | None = None
     # Dlaczego plan liczy się bez paneli: no_installation, no_weather, no_profile albo no_forecast.
     pv_reason: str | None = None

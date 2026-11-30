@@ -17,8 +17,11 @@ Polski z losowymi wahaniami z dnia na dzień.
     python backend/scripts/generate_devices_file.py --from-meter backend/tests/fixtures/meter_demo_30d.csv \
         --out backend/tests/fixtures/devices_from_meter_demo_30d.json
 
-Z --from-meter urządzenia są dopasowane do pliku licznika: w każdym kwadransie suma ich energii
-równa się poborowi z licznika, a to, czego nie da się przypisać, bierze urządzenie „Inne”.
+Z --from-meter urządzenia są dopasowane do pliku licznika: w każdym odczycie licznika (kwadrans albo godzina)
+suma ich energii równa się poborowi z licznika, a to, czego nie da się przypisać, bierze urządzenie „Inne”.
+Licznik godzinowy nie mówi, jak pobór rozkładał się w godzinie, więc program pralki może zużyć więcej na początku
+godziny, a mniej pod koniec, byle suma w godzinie się zgadzała. Z --with-water-heater dom ma też bojler, który
+dogrzewa wodę rano i wieczorem z tego, co licznik pokazał w tych godzinach.
 
 Dom do demo, w którym produkcja odbiega od pogody jak w prawdziwej instalacji, z autem ładowanym 2 razy w tygodniu:
     python backend/scripts/generate_devices_file.py --start 2026-06-01 --days 178 --seed 7 --with-pv \
@@ -523,8 +526,9 @@ def floor3(value: float) -> float:
     return math.floor(value * 1000 + 1e-9) / 1000
 
 
-def read_meter(path: str) -> tuple[datetime, datetime, list[float]]:
-    """Pobór z licznika w kwadransach UTC całych dób lokalnych pliku, wczytany parserami aplikacji."""
+def read_meter(path: str) -> tuple[datetime, datetime, list[float], int]:
+    """Pobór z licznika w kwadransach UTC całych dób lokalnych pliku, wczytany parserami aplikacji, i liczba
+    kwadransów w jednym odczycie (1 dla licznika 15-minutowego, 4 dla godzinowego)."""
     sys.path.insert(0, str(BACKEND_DIR))
     from app.parsers import EXPORTED_KWH, KWH, TIMESTAMP_START, parse_energy_file
 
@@ -548,7 +552,7 @@ def read_meter(path: str) -> tuple[datetime, datetime, list[float]]:
     ]
     # Powtórzona godzina przy zmianie czasu ma w pliku licznika jeden odczyt na dwa kwadranse UTC.
     repeats = Counter(naive)
-    return period_start, period_end, [local.get(moment, 0.0) / repeats[moment] for moment in naive]
+    return period_start, period_end, [local.get(moment, 0.0) / repeats[moment] for moment in naive], per_record
 
 
 class MeterHouse:
@@ -558,9 +562,11 @@ class MeterHouse:
     a od drobnych różnic zależy wybór startu akcji, więc plik wynikowy różniłby się między wersjami.
     """
 
-    def __init__(self, start: datetime, end: datetime, meter: list[float], devices: dict):
+    def __init__(self, start: datetime, end: datetime, meter: list[float], devices: dict, block: int = 1):
         self.start, self.end, self.devices = start, end, devices
         self.remaining = list(meter)
+        # Kwadranse jednego odczytu licznika: w ich obrębie liczy się tylko suma (licznik godzinowy: 4).
+        self.block = block
         self.days = [(start + index * SLOT).astimezone(TZ).date() for index in range(len(meter))]
         self.filled = defaultdict(lambda: [0.0] * len(meter))
         self.busy = defaultdict(list)
@@ -582,9 +588,34 @@ class MeterHouse:
     def _free(self, device_id: str, first: int, last: int) -> bool:
         return all(last <= begin or end <= first for begin, end in self.busy[device_id])
 
+    def _blocks(self, first: int, profile: list[float]) -> dict[int, float]:
+        """Energia profilu w każdym odczycie licznika (numer pierwszego kwadransu odczytu -> kWh)."""
+        used: dict[int, float] = defaultdict(float)
+        for offset, value in enumerate(profile):
+            used[(first + offset) // self.block * self.block] += value
+        return used
+
+    def _fits(self, first: int, profile: list[float]) -> bool:
+        if self.block == 1:
+            return all(self.remaining[first + i] >= value - 1e-9 for i, value in enumerate(profile))
+        for start, energy in self._blocks(first, profile).items():
+            if math.fsum(self.remaining[start:start + self.block]) < energy - 1e-9:
+                return False
+        return True
+
     def _take(self, device_id: str, first: int, profile: list[float], **fields) -> dict:
         for offset, value in enumerate(profile):
             self.remaining[first + offset] -= value
+        if self.block > 1:
+            # Licznik zna tylko sumę odczytu: to, co zostało, rozkładamy po równo na jego kwadranse.
+            for start in self._blocks(first, profile):
+                indices = range(start, min(start + self.block, len(self.remaining)))
+                left = max(math.fsum(self.remaining[index] for index in indices), 0.0)
+                share = floor3(left / len(indices))
+                for index in indices:
+                    self.remaining[index] = share
+                # Reszta z zaokrąglenia w ostatnim kwadransie: suma odczytu zostaje taka jak w liczniku.
+                self.remaining[indices[-1]] = round(left - share * (len(indices) - 1), 6)
         self.busy[device_id].append((first, first + len(profile)))
         action = {"device_id": device_id, "start": self.start + first * SLOT,
                   "end": self.start + (first + len(profile)) * SLOT, "deadline": None, **fields}
@@ -601,7 +632,7 @@ class MeterHouse:
             last = first + len(profile)
             if last > len(self.remaining) or not self._free(device_id, first, last):
                 continue
-            if all(self.remaining[first + i] >= value - 1e-9 for i, value in enumerate(profile)):
+            if self._fits(first, profile):
                 score = math.fsum(self.remaining[first:last])
                 if score > best_score:
                     best, best_score = first, score
@@ -609,6 +640,26 @@ class MeterHouse:
             return None
         self._take(device_id, best, profile, energy=round(math.fsum(profile), 2), program_id=program_id)
         return best + len(profile)
+
+    def heating(self, device_id: str, energy: float, window: range) -> int | None:
+        """Grzanie pełną mocą urządzenia (bojler) w miejscu z największym poborem, w którym licznik je mieści."""
+        if device_id not in self.devices:
+            return None
+        cap = self._cap(device_id)
+        slots = max(1, math.ceil(energy / cap - 1e-9))
+        profile = [floor3(min(cap, energy - index * cap)) for index in range(slots)]
+        best, best_score = None, -1.0
+        for first in window:
+            last = first + slots
+            if last > len(self.remaining) or not self._free(device_id, first, last) or not self._fits(first, profile):
+                continue
+            score = math.fsum(self.remaining[first:last])
+            if score > best_score:
+                best, best_score = first, score
+        if best is None:
+            return None
+        self._take(device_id, best, profile, energy=round(math.fsum(profile), METER_DECIMALS), profile_kwh=profile)
+        return best + slots
 
     def run(self, device_id: str, window: range, threshold: float, min_slots: int, max_slots: int,
             min_energy: float) -> dict | None:
@@ -692,6 +743,13 @@ def split_meter(house: MeterHouse, rng: random.Random) -> None:
                                      ("dev_vent_01", rng.uniform(0.78, 0.88))):
             house.fill(device_id, whole_day, daily_kwh / 96)
 
+    if WATER_HEATER_DEVICE in house.devices:
+        water = random.Random(rng.random())
+        for day in days:
+            # Bojler dogrzewa wodę po porannych prysznicach i wieczorem, tam gdzie licznik ma na to miejsce.
+            for start, end, base_kwh in ((360, 600, 1.4), (1080, 1380, 1.7)):
+                house.heating(WATER_HEATER_DEVICE, base_kwh * water.uniform(0.85, 1.15), house.span(day, start, end))
+
     for day in days:
         if rng.random() < 0.5:
             program_id = "cotton_60" if rng.random() < 0.6 else "quick_40"
@@ -729,15 +787,16 @@ def split_meter(house: MeterHouse, rng: random.Random) -> None:
     house.finish()
 
 
-def generate_from_meter(meter_path: str, seed: int, device_set: str) -> str:
-    start, end, meter = read_meter(meter_path)
+def generate_from_meter(meter_path: str, seed: int, device_set: str, with_water_heater: bool = False) -> str:
+    start, end, meter, block = read_meter(meter_path)
     devices = {
         d["device_id"]: dict(d) for d in DEVICES
-        if d["device_id"] not in (PV_DEVICE, WATER_HEATER_DEVICE)
+        if d["device_id"] != PV_DEVICE
+        and (d["device_id"] != WATER_HEATER_DEVICE or with_water_heater)
         and (device_set == "full" or d["device_id"] not in FULL_ONLY)
     }
     devices[OTHER_DEVICE_ID] = device(OTHER_DEVICE_ID, "Inne urządzenia", "other", "Inne", "other", FIXED, max_power_kw=0.1)
-    house = MeterHouse(start, end, meter, devices)
+    house = MeterHouse(start, end, meter, devices, block)
     split_meter(house, random.Random(seed))
     return dump(build_document(house), decimals=METER_DECIMALS) + "\n"
 
@@ -922,8 +981,6 @@ def main() -> int:
         parser.error("--days musi być dodatnie")
     if args.from_meter and args.with_pv:
         parser.error("--from-meter nie obsługuje jeszcze PV (--with-pv)")
-    if args.from_meter and args.with_water_heater:
-        parser.error("--from-meter nie obsługuje jeszcze bojlera (--with-water-heater)")
     if args.from_meter and args.meter_out:
         parser.error("--from-meter już ma plik licznika; --meter-out jest dla domu generowanego od zera")
     if args.with_pv and not args.weather:
@@ -936,7 +993,7 @@ def main() -> int:
         parser.error("--area-m2 musi być dodatnie, --residents nieujemne, a --year-built od 1801 do 2027")
 
     if args.from_meter:
-        content = generate_from_meter(args.from_meter, args.seed, args.devices)
+        content = generate_from_meter(args.from_meter, args.seed, args.devices, args.with_water_heater)
     else:
         try:
             weather = load_weather(args, parser, pv_arrays(args) if args.with_pv else []) if args.weather else None

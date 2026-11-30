@@ -41,9 +41,109 @@ function Amount({ label, value, hint = null, accent = false }) {
   );
 }
 
-// Jak na ekranie optymalizacji: oszczędność w procentach kosztu bez planu.
-const savingPercent = (plan) =>
-  plan.cost_before > 0 ? formatPercent(plan.saving / plan.cost_before) : null;
+// Jak na ekranie optymalizacji: oszczędność w procentach kosztu bez planu. Z rachunkiem całego domu (plan z panelami):
+// w procentach rachunku po odjęciu depozytu.
+const savingPercent = (plan) => {
+  const before = plan.house ? plan.house.cost_before : plan.cost_before;
+  return before > 0 ? formatPercent(plan.saving / before) : null;
+};
+
+function BillRow({ label, detail = null, before, after, strong = false }) {
+  const cell = strong ? `${TD_NUMBER} font-semibold text-gray-900` : TD_NUMBER;
+  const change = after - before;
+  return (
+    <tr className={strong ? "bg-gray-50" : undefined}>
+      <td className={TD}>
+        <span className={strong ? "font-semibold text-gray-900" : undefined}>{label}</span>
+        {detail && <span className="block text-xs text-gray-500">{detail}</span>}
+      </td>
+      <td className={cell}>{formatPln(before)}</td>
+      <td className={cell}>{formatPln(after)}</td>
+      <td className={`${cell} ${change < -0.005 ? "text-emerald-700" : ""}`}>
+        {Math.abs(change) < 0.005 ? "–" : `${change > 0 ? "+" : ""}${formatPln(change)}`}
+      </td>
+    </tr>
+  );
+}
+
+function HouseBill({ plan }) {
+  const { house, pv } = plan;
+  return (
+    <section className={`${CARD_FLUSH} overflow-x-auto`} aria-label="Rachunek całego domu">
+      <table className={WIDE_TABLE}>
+        <thead className={TABLE_HEAD}>
+          <tr>
+            <th scope="col" className={TH}>Rachunek całego domu</th>
+            <th scope="col" className={TH_NUMBER}>Bez planu</th>
+            <th scope="col" className={TH_NUMBER}>Według planu</th>
+            <th scope="col" className={TH_NUMBER}>Różnica</th>
+          </tr>
+        </thead>
+        <tbody className={TABLE_BODY}>
+          <BillRow
+            label="Urządzenia z planu (przesuwalne)"
+            detail={`${formatKwh(house.plan_kwh)}, zapłata za prąd z sieci`}
+            before={house.plan_grid_before}
+            after={house.plan_grid_after}
+          />
+          <BillRow
+            label="Pozostałe urządzenia (stałe)"
+            detail={
+              `${formatKwh(house.rest_kwh)}, zapłata za prąd z sieci; panele pokrywają je najpierw` +
+              (plan.kind === "past_day" ? "" : "; zużycie to średnia z ostatnich 7 dni w plikach")
+            }
+            before={house.rest_grid}
+            after={house.rest_grid}
+          />
+          <BillRow label="Prąd z sieci razem" before={house.grid_before} after={house.grid_after} strong />
+          <BillRow
+            label="Oddanie nadwyżki z paneli do depozytu"
+            detail={
+              pv?.before && pv?.after
+                ? `${formatKwh(pv.before.export_kwh)} bez planu, ${formatKwh(pv.after.export_kwh)} według planu`
+                : null
+            }
+            before={-house.export_before}
+            after={-house.export_after}
+          />
+          <BillRow
+            label="Do zapłaty po odjęciu depozytu"
+            before={house.cost_before}
+            after={house.cost_after}
+            strong
+          />
+        </tbody>
+      </table>
+      <p className="px-4 py-3 text-xs text-gray-500">
+        Doba planu i noc do 6:00, sama energia (bez opłat miesięcznych). Prąd z paneli zużyty w domu nic nie kosztuje,
+        a nadwyżka idzie do depozytu po RCE × 1,23.
+      </p>
+    </section>
+  );
+}
+
+function PlanAmounts({ plan }) {
+  const { house } = plan;
+  if (!house) {
+    return (
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Amount label="Bez planu (tak jak zwykle)" value={plan.cost_before} />
+        <Amount label="Według planu" value={plan.cost_after} />
+        <Amount label="Oszczędność" value={plan.saving} hint={savingPercent(plan)} accent />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Amount label="Cały dom bez planu" value={house.cost_before} hint="do zapłaty po odjęciu depozytu" />
+        <Amount label="Cały dom według planu" value={house.cost_after} hint="do zapłaty po odjęciu depozytu" />
+        <Amount label="Oszczędność" value={plan.saving} hint={savingPercent(plan)} accent />
+      </div>
+      <HouseBill plan={plan} />
+    </div>
+  );
+}
 
 // `surplus`: plan ma nadwyżkę z paneli (ZP-121), więc przesuwanie pod słońce obniża rachunek także przy stałej cenie.
 export function FlatTariffNote({ surplus = false }) {
@@ -141,11 +241,7 @@ function DayPlanView({
         </span>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Amount label="Bez planu (tak jak zwykle)" value={plan.cost_before} />
-        <Amount label="Według planu" value={plan.cost_after} />
-        <Amount label="Oszczędność" value={plan.saving} hint={savingPercent(plan)} accent />
-      </div>
+      <PlanAmounts plan={plan} />
 
       {flatTariff && <FlatTariffNote surplus={hasSurplus(plan.pv)} />}
 

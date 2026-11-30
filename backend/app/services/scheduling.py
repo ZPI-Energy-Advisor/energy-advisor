@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from app.parsers.device_records import DeviceRecord
 from app.providers.prices.base import MARKET_TIMEZONE
-from app.services.pv_balance import HouseBalance
+from app.services.pv_balance import HouseBalance, hour_of
 
 
 SLOT = timedelta(minutes=15)
@@ -457,13 +457,32 @@ class _Plan:
             for slot, room in rooms.items():
                 take = min(room, remaining)
                 unit = self.balance.delta(self.planned, {slot: take}, plan) / take
-                key = (round(unit, 6), slot)
+                key = (round(unit, 6), 0, slot)
                 if best is None or key < best[0]:
-                    best = (key, slot, take)
-            _, slot, take = best
-            plan[slot] = take
-            remaining -= take
-            del rooms[slot]
+                    best = (key, {slot: take})
+            # Przy ujemnej cenie zakupu godzina jest tańsza w całości niż kwadrans po kwadransie: pierwsze kWh
+            # zjadają nadwyżkę paneli (warta tyle, co oddanie), a dopiero kolejne pobierają z sieci za ujemną cenę.
+            by_hour: dict[datetime, list[datetime]] = defaultdict(list)
+            for slot in rooms:
+                by_hour[hour_of(slot)].append(slot)
+            for hour, slots in by_hour.items():
+                if len(slots) < 2:
+                    continue
+                block, left = {}, remaining
+                for slot in sorted(slots):
+                    if left <= ENERGY_TOLERANCE_KWH:
+                        break
+                    block[slot] = min(rooms[slot], left)
+                    left -= block[slot]
+                energy = sum(block.values())
+                unit = self.balance.delta(self.planned, block, plan) / energy
+                key = (round(unit, 6), 1, hour)
+                if key < best[0]:
+                    best = (key, block)
+            for slot, take in best[1].items():
+                plan[slot] = take
+                remaining -= take
+                del rooms[slot]
         return plan, remaining, grid_bound
 
     def _fits_without_movable(self, session: _Session) -> bool:

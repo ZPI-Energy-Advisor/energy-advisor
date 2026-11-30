@@ -95,6 +95,20 @@ class HouseBalance:
         priced = sum(kwh * self.buy.get(slot, 0.0) for slot, kwh in quarters)
         return (consumed - produced) / consumed * priced
 
+    def bill(self, planned: Mapping[datetime, float] = EMPTY) -> tuple[float, float]:
+        """Rachunek całego domu (reszta domu i `planned`) godzina po godzinie: zapłata za pobór z sieci
+        i wartość oddania do sieci."""
+        hours = {hour_of(slot) for slot in (*self.base, *planned)} | set(self._hour_production)
+        bought = sold = 0.0
+        for hour in hours:
+            consumed = sum(kwh for _, kwh in self._consumption(hour, planned))
+            value = self.hour_bill(hour, planned)
+            if consumed > self._hour_production.get(hour, 0.0):
+                bought += value
+            else:
+                sold -= value
+        return bought, sold
+
     def delta(self, planned: Mapping[datetime, float], added: Mapping[datetime, float],
               extra: Mapping[datetime, float] = EMPTY) -> float:
         """O ile wzrośnie rachunek, gdy do zużycia `planned` (+ `extra`) dojdzie `added`."""
