@@ -253,21 +253,16 @@ def test_ideal_plan_bills_the_whole_house_with_devices_the_plan_does_not_move(db
     _, plan = _ideal_with_pv(db, home, _Market(rce=0.3))
 
     house = plan["house"]
-    assert house["export_before"] > 0
-    assert house["export_before"] == pytest.approx(plan["pv"]["before"]["export_pln"], abs=0.011)
-    assert house["export_after"] == pytest.approx(plan["pv"]["after"]["export_pln"], abs=0.011)
-    assert house["rest_grid"] == 0 and house["plan_kwh"] > 0
+    # Dzień z pliku: pobór i oddanie z odczytów pliku (jak porównanie taryf), zmiana z rachunku godzinowego planu.
+    assert house["export_before"] > 0 and house["plan_kwh"] > 0
+    pv = plan["pv"]
+    assert house["export_before"] - house["export_after"] == pytest.approx(
+        pv["before"]["export_pln"] - pv["after"]["export_pln"], abs=0.011,
+    )
     for when in ("before", "after"):
         assert house[f"cost_{when}"] == pytest.approx(house[f"grid_{when}"] - house[f"export_{when}"], abs=0.011)
         assert house[f"grid_{when}"] == pytest.approx(house["rest_grid"] + house[f"plan_grid_{when}"], abs=0.011)
     assert house["cost_before"] - house["cost_after"] == pytest.approx(plan["saving"], abs=0.021)
-
-
-def test_plan_without_pv_has_no_whole_house_bill(home):
-    owner = _owner(home, WASHER)
-    _settings(owner, WASHER_SETTINGS)
-    plan = _create(owner).json()
-    assert plan["kind"] == "tomorrow" and plan["pv"] is None and plan["house"] is None
 
 
 def test_ideal_plan_sends_the_same_pv_energy_to_the_hub(db, home, weather_cell):

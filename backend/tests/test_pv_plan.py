@@ -275,7 +275,7 @@ class _FlatPrices:
 
     dynamic = False
 
-    def for_user(self, user_id, start, end, exports=None):
+    def for_user(self, user_id, start, end, exports=None, tariff=None):
         prices, slot = {}, start
         while slot < end:
             prices[slot] = 1.0
@@ -387,6 +387,10 @@ def test_no_weather_plans_without_panels_and_says_so(db, home, weather_cell):
     plan = _plan(owner, _Market(rce=0.3))
 
     assert plan["pv"] is None and plan["weather"] is None and plan["pv_reason"] == "no_weather"
+    house = plan["house"]
+    assert (house["export_before"], house["export_after"]) == (0, 0)
+    assert house["cost_before"] == house["grid_before"] and house["cost_after"] == house["grid_after"]
+    assert house["cost_before"] - house["cost_after"] == pytest.approx(plan["saving"], abs=0.021)
     assert plan["items"][0]["status"] == "unchanged" and plan["items"][0]["pv_kwh"] is None
     assert any("nie liczy na prąd z paneli" in note for note in plan["notes"])
 
@@ -462,6 +466,20 @@ def test_rest_of_home_comes_from_meter_when_device_file_has_only_flexible_device
 
     assert source == "meter"
     assert rest[10 * 60] == pytest.approx(0.3) and rest[3 * 60] == pytest.approx(0.5)
+
+
+def test_hourly_meter_does_not_inflate_rest_of_home_when_fixed_devices_are_uneven_in_the_hour():
+    from app.services.house_load import rest_of_home
+
+    day = date(2026, 10, 5)
+    # Licznik godzinowy: 1 kWh w godzinie, po 0,25 kWh w kwadransie; czajnik zużył 0,7 kWh w pierwszym kwadransie.
+    readings = {local: (0.25, 0.0, "licznik") for _, local in _local_quarters(day)}
+    fixed = [(utc, 0.7 if local.minute == 0 else 0.1) for utc, local in _local_quarters(day)]
+
+    rest, _ = rest_of_home(fixed, [], readings, set(), {}, 1)
+
+    hour = [rest[12 * 60 + minute] for minute in (0, 15, 30, 45)]
+    assert sum(hour) == pytest.approx(1.0) and hour[0] == pytest.approx(0.7)
 
 
 def test_complete_device_file_gives_the_same_as_before():

@@ -33,7 +33,7 @@ class _Prices:
         hour = slot.astimezone(WARSAW).hour
         return 0.2 if 13 <= hour < 15 else 0.3 if 2 <= hour < 4 else 1.0
 
-    def for_user(self, user_id, start, end, exports=None):
+    def for_user(self, user_id, start, end, exports=None, tariff=None):
         prices, slot = {}, start
         while slot < end:
             price = self.price(slot)
@@ -44,7 +44,7 @@ class _Prices:
 
 
 class _PricesWithGridLimit(_Prices):
-    def for_user(self, user_id, start, end, exports=None):
+    def for_user(self, user_id, start, end, exports=None, tariff=None):
         prices = super().for_user(user_id, start, end, exports)
         return SchedulePrices(prices=prices.prices, description=prices.description, max_grid_kw=5.0)
 

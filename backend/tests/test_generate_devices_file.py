@@ -277,8 +277,9 @@ def test_from_meter_devices_add_up_to_meter_in_every_quarter(tmp_path, hourly):
     if hourly:
         # Licznik godzinowy zna tylko sumę godziny: urządzenia muszą się z nią zgadzać, a nie z jej czwartą częścią.
         metered, devices = _by_hour(metered), _by_hour(devices)
-    # Plik zapisuje kWh co 0,001, więc godzina może mieć zaokrąglenie z czterech kwadransów.
-    assert max(abs(devices[moment] - metered[moment]) for moment in metered) <= (0.0025 if hourly else 0.001)
+    # Każdy odczyt licznika domknięty co do 0,001 kWh, więc cały okres ma dokładnie pobór z licznika.
+    assert max(abs(devices[moment] - metered[moment]) for moment in metered) < 1e-6
+    assert abs(sum(devices.values()) - sum(metered.values())) < 1e-6
     assert other < 0.15 * sum(metered.values())
     assert {"dev_wm_01", "dev_dw_01", "dev_ev_01", "dev_hp_01"} <= {a["device_id"] for a in document["energy_usage"]}
 

@@ -34,6 +34,7 @@ from app.parsers.devices import LOCAL_TIMEZONE
 from app.providers.prices.pse_provider import PseRcePriceProvider
 from app.repositories.day_plan_repository import DayPlanRepository
 from app.repositories.planning_repository import PlanningRepository
+from app.schemas.calculation import TariffChoice
 from app.schemas.day_plan import DayPlanOut, PlanItemOut
 from app.schemas.planning import PlanningDevice
 from app.schemas.schedule import ChargingPeriodOut, SchedulePriceOut
@@ -568,6 +569,13 @@ class PlanService:
 
     def create(self, user: User, plan_date: date | None = None) -> DayPlanOut:
         plan_date = plan_date or self.default_date()
+        plan = self.plan_repository.save(user.id, plan_date, self.compute(user, plan_date))
+        return self._out(plan)
+
+    def compute(self, user: User, plan_date: date, tariff: TariffChoice | None = None,
+                readings_file: UUID | None = None) -> dict:
+        """Treść planu doby bez zapisu (optymalizacja okresu liczy tak plany idealne dni). `tariff`: taryfa
+        wybrana zamiast tej z profilu, `readings_file`: plik, którego odczyty są rachunkiem całego domu bez planu."""
         past = plan_date < self.today()
         preferences = PlanningService(self.planning_repository, lambda: plan_date).get(user)
         enabled = [device for device in preferences.devices if device.preference.enabled]
@@ -581,7 +589,7 @@ class PlanService:
         )
 
         start, day_end, end = _at(plan_date, 0), _at(plan_date, DAY_MINUTES), _at(plan_date, PLAN_END_MINUTES)
-        pricing = self.price_service.for_user(user.id, start, end)
+        pricing = self.price_service.for_user(user.id, start, end, tariff=tariff)
         prices = dict(pricing.prices)
         self._require_day_prices(prices, plan_date, start, day_end, pricing.dynamic)
         approximate_from = self._approximate_night(prices, plan_date, day_end, end)
@@ -595,8 +603,9 @@ class PlanService:
             self.background.build(user.id, plan_date, {device.device_id for device in enabled}, base_info, file_day)
             if self.background is not None else None
         )
+        with_history = (HEAT_PUMP_TYPE, "program", WATER_HEATER_TYPE) if file_day else (HEAT_PUMP_TYPE, "program")
         history = self.planning_repository.device_actions(
-            [raw[device.device_id][0].id for device in enabled if device.kind in (HEAT_PUMP_TYPE, "program")]
+            [raw[device.device_id][0].id for device in enabled if device.kind in with_history]
         )
         build.program_history = {
             device.device_id: history.get(raw[device.device_id][0].id, []) for device in enabled if device.kind == "program"
@@ -626,7 +635,9 @@ class PlanService:
             )
         for device in enabled:
             instance, programs = raw[device.device_id]
-            if device.kind == "program":
+            if file_day and device.kind in (WATER_HEATER_TYPE, HEAT_PUMP_TYPE):
+                self._file_day_blocks(build, device, instance, history.get(instance.id, []), start, end)
+            elif device.kind == "program":
                 self._program(build, device, by_id, raw, built)
             elif device.kind == "ev":
                 self._ev(build, device)
@@ -679,12 +690,29 @@ class PlanService:
             body["background"] = background.to_json()
             body["weather"] = _weather_out(background)
             body["pv_reason"] = background.pv_reason if pv is None else None
+        readings = self.planning_repository.day_readings(user.id, plan_date, readings_file) if file_day else {}
         if pv is not None:
             body["pv"] = pv.out()
             body["balance"] = pv.balance.to_json()
-            body["house"] = self._house_bill(result, pv.balance)
-        plan = self.plan_repository.save(user.id, plan_date, body)
-        return self._out(plan)
+            model = self._house_bill(result, pv.balance, day_end)
+            if readings:
+                valuation = ExportValuation(self.market, self.background.profile_of(user.id))
+
+                def export_price(slot: datetime) -> float:
+                    price = valuation.quarter_price(slot)
+                    return pv.balance.sell.get(hour_of(slot), 0.0) if price is None else price
+
+                body["house"] = self._house_from_readings(result, readings, prices, export_price, model)
+            else:
+                body["house"] = model
+        else:
+            if readings:
+                body["house"] = self._house_from_readings(result, readings, prices)
+            elif background is not None:
+                # Dom bez paneli: rachunek całego domu to reszta domu i urządzenia z planu po cenach kwadransów.
+                base, _ = self._rest_base(build, user, plan_date, slots, background)
+                body["house"] = self._house_bill(result, HouseBalance(base, {}, prices, {}), day_end)
+        return body
 
     def current(self, user: User) -> DayPlanOut | None:
         """Ostatni plan na jutro (`kind = tomorrow`, także plan demo na dziś albo jutro), a nie plan idealny dnia
@@ -1218,13 +1246,7 @@ class PlanService:
             uncertainty, source = 0.0, ARCHIVE
         production = {slot: kwh * (1 - uncertainty) for slot, kwh in forecast_production(snapshot).items()}
 
-        average, rest_source = self._rest_of_home(build, user, plan_date, profile)
-        base: dict[datetime, float] = {slot: average.get(clock_minute(slot), 0.0) for slot in slots}
-        for run in background.runs:
-            for index, kwh in enumerate(run.profile_kwh):
-                moment = run.start + index * SLOT
-                if kwh > 0 and moment in base:
-                    base[moment] += kwh
+        base, rest_source = self._rest_base(build, user, plan_date, slots, background)
 
         valuation = ExportValuation(self.market, profile)
         sell: dict[datetime, float] = {}
@@ -1252,6 +1274,55 @@ class PlanService:
             rest_source=rest_source,
         )
 
+    def _file_day_blocks(self, build: _Build, device: PlanningDevice, instance, actions: list,
+                         horizon_start: datetime, horizon_end: datetime) -> None:
+        """Plan idealny dnia z plików: pompa ciepła i bojler zużywają tyle, ile tego dnia w plikach, w tych samych
+        kwadransach (bez planu), a plan przesuwa każdy ich blok najwyżej o `max_shift_min` urządzenia z pliku.
+        Bez tego model termostatu liczyłby zużycie, którego w plikach (i na liczniku) nie ma."""
+        day = sorted(day_actions(actions, build.plan_date), key=lambda action: action.action_start)
+        if not day:
+            build.notes.append(
+                f"{device.device_name}: w plikach z {_date_text(build.plan_date)} nie pracuje, więc nie ma go w planie."
+            )
+            return
+        profiles = self.planning_repository.action_profiles([action.id for action in day])
+        shift = instance.max_shift_min or (device.preference.shift_hours or DEFAULT_SHIFT_HOURS) * 60
+        label = "grzanie wody" if device.kind == WATER_HEATER_TYPE else "grzanie"
+        for index, action in enumerate(day):
+            start = _slot_floor(action.action_start)
+            usage = profiles.get(action.id)
+            if usage:
+                last = max(usage)
+                profile = [usage.get(start + offset * SLOT, 0.0) for offset in range(int((last - start) / SLOT) + 1)]
+            else:
+                count = max(1, round((action.action_end - action.action_start) / SLOT))
+                profile = [action.energy_kwh / count] * count
+            starts = {
+                start + offset * SLOT
+                for offset in range(-shift // SLOT_MINUTES, shift // SLOT_MINUTES + 1)
+                if horizon_start <= start + offset * SLOT and start + (offset + len(profile)) * SLOT <= horizon_end
+            }
+            build.add(ScheduleAction(
+                action_id=f"{device.device_id}#{index + 1}",
+                device_id=device.device_id,
+                start=start,
+                profile_kwh=profile,
+                mode=SHIFTABLE,
+                allowed_starts=frozenset(starts or {start}),
+            ), device, f"{label} {_part_of_day(action.action_start)}")
+
+    def _rest_base(self, build: _Build, user: User, plan_date: date, slots: list[datetime],
+                   background: DayBackground) -> tuple[dict[datetime, float], str]:
+        """Zużycie reszty domu w kwadransach planu i urządzeń spoza planu z doby oraz skąd jest (pliki, licznik)."""
+        average, source = self._rest_of_home(build, user, plan_date, self.background.profile_of(user.id))
+        base = {slot: average.get(clock_minute(slot), 0.0) for slot in slots}
+        for run in background.runs:
+            for index, kwh in enumerate(run.profile_kwh):
+                moment = run.start + index * SLOT
+                if kwh > 0 and moment in base:
+                    base[moment] += kwh
+        return base, source
+
     def _rest_of_home(self, build: _Build, user: User, plan_date: date, profile) -> tuple[dict[int, float], str]:
         """Zwykłe zużycie reszty domu o każdej porze (house_load.py): z urządzeń stałych z plików, a gdy jest licznik,
         także z licznika minus urządzenia elastyczne. Produkcję PV w dniach licznika liczy model z pogody.
@@ -1272,27 +1343,73 @@ class PlanService:
         return rest_of_home(fixed, flexible, readings, with_export, production, days)
 
     @staticmethod
-    def _house_bill(result, balance: HouseBalance) -> dict:
-        """Rachunek całego domu w zakresie planu, czyli także urządzeń, których plan nie przesuwa (reszta domu:
-        w planie idealnym z plików tego dnia, w planie na jutro średnia z ostatnich dni), z prądem z paneli
-        i oddaniem do sieci."""
+    def _house_from_readings(result, readings: dict[datetime, tuple[float, float]], prices: dict,
+                             export_price=None, model: dict | None = None) -> dict:
+        """Dzień z pliku: rachunek bez planu to odczyty pliku z doby (pobór razy ceny kwadransów minus oddanie razy
+        wartość oddania z kwadransa, `export_price`), czyli to, co liczy porównanie taryf. Według planu: te kwoty pomniejszone o zmianę, którą
+        daje plan (`model`: rachunek godzinowy domu z panelami; bez paneli koszt urządzeń z planu). Reszta domu to
+        pobór bez urządzeń z planu (także z dokończeniem po północy poprzedniej doby)."""
+        grid_before = export_before = imported = 0.0
+        for measured_at, (kwh, exported) in readings.items():
+            slot = measured_at.replace(tzinfo=LOCAL_TIMEZONE).astimezone(timezone.utc)
+            grid_before += kwh * prices.get(slot, 0.0)
+            imported += kwh
+            if export_price is not None and exported:
+                export_before += exported * export_price(slot)
+        if model is not None:
+            plan_grid_before, plan_grid_after = model["plan_grid_before"], model["plan_grid_after"]
+            grid_change = model["grid_before"] - model["grid_after"]
+            export_change = model["export_before"] - model["export_after"]
+            plan_kwh = model["plan_kwh"]
+        else:
+            plan_grid_before, plan_grid_after = result.cost_before, result.cost_after
+            grid_change, export_change = result.cost_before - result.cost_after, 0.0
+            plan_kwh = sum(sum(item.original_profile_kwh) for item in result.actions)
+        grid_after = grid_before - grid_change
+        export_after = export_before - export_change
+        return {
+            "rest_kwh": round(max(imported - plan_kwh, 0.0), 4),
+            "plan_kwh": round(plan_kwh, 4),
+            "rest_grid": round(grid_before - plan_grid_before, 4),
+            "plan_grid_before": round(plan_grid_before, 4),
+            "plan_grid_after": round(plan_grid_after, 4),
+            "grid_before": round(grid_before, 4),
+            "grid_after": round(grid_after, 4),
+            "export_before": round(export_before, 4),
+            "export_after": round(export_after, 4),
+            "cost_before": round(grid_before - export_before, 4),
+            "cost_after": round(grid_after - export_after, 4),
+        }
+
+    @staticmethod
+    def _house_bill(result, balance: HouseBalance, day_end: datetime) -> dict:
+        """Rachunek całego domu: urządzenia z planu (także dokończenie po północy) i reszta domu w dobie planu
+        (w planie idealnym z plików tego dnia, w planie na jutro średnia z ostatnich dni), z prądem z paneli
+        i oddaniem do sieci. Reszta domu tylko do północy: noc po dobie należy do kolejnego dnia, więc suma dni
+        okresu nie liczy jej dwa razy."""
+        balance = HouseBalance(
+            {slot: kwh for slot, kwh in balance.base.items() if slot < day_end},
+            {slot: kwh for slot, kwh in balance.production.items() if slot < day_end},
+            balance.buy,
+            balance.sell,
+        )
         before = balance.bill(by_slot((item.original_start, item.original_profile_kwh) for item in result.actions))
         after = balance.bill(by_slot((item.start, item.profile_kwh) for item in result.actions))
         # Panele najpierw pokrywają resztę domu, więc jej zapłata za prąd z sieci jest ta sama bez planu i według planu,
         # a urządzenia z planu płacą resztę.
         rest_grid = balance.bill()[0]
         return {
-            "rest_kwh": round(sum(balance.base.values()), 2),
-            "plan_kwh": round(sum(sum(item.profile_kwh) for item in result.actions), 2),
-            "rest_grid": round(rest_grid, 2),
-            "plan_grid_before": round(before[0] - rest_grid, 2),
-            "plan_grid_after": round(after[0] - rest_grid, 2),
-            "grid_before": round(before[0], 2),
-            "grid_after": round(after[0], 2),
-            "export_before": round(before[1], 2),
-            "export_after": round(after[1], 2),
-            "cost_before": round(before[0] - before[1], 2),
-            "cost_after": round(after[0] - after[1], 2),
+            "rest_kwh": round(sum(balance.base.values()), 4),
+            "plan_kwh": round(sum(sum(item.profile_kwh) for item in result.actions), 4),
+            "rest_grid": round(rest_grid, 4),
+            "plan_grid_before": round(before[0] - rest_grid, 4),
+            "plan_grid_after": round(after[0] - rest_grid, 4),
+            "grid_before": round(before[0], 4),
+            "grid_after": round(after[0], 4),
+            "export_before": round(before[1], 4),
+            "export_after": round(after[1], 4),
+            "cost_before": round(before[0] - before[1], 4),
+            "cost_after": round(after[0] - after[1], 4),
         }
 
     def _pv_costs(self, build: _Build, result, pv: "_PlanPv") -> None:

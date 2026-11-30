@@ -27,6 +27,7 @@ from app.services.dynamic_price_service import DynamicPriceService
 from app.services.energy_file_service import EnergyFileService
 from app.services.home_control_service import HomeControlService
 from app.services.planning_service import PlanningService
+from app.repositories.period_plan_repository import PeriodPlanRepository
 from app.repositories.planning_repository import PlanningRepository
 from app.services.home_event_service import HomeEventService
 from app.services.home_service import HomeService
@@ -44,6 +45,7 @@ from app.services.pv_service import DynamicMarketPriceResolver
 from app.services.schedule_prices import SchedulePriceService
 from app.services.heat_pump import HeatPumpService
 from app.services.day_background import DayBackgroundService
+from app.services.period_plan_service import PeriodPlanService
 from app.services.plan_service import PlanService
 from app.services.price_insights import PriceInsightsService
 from app.repositories.day_plan_repository import DayPlanRepository
@@ -259,6 +261,25 @@ def get_price_insights_service(
     )
 
 
+def build_plan_service(db: Session) -> PlanService:
+    """Planer na sesji spoza żądania (optymalizacja okresu liczona w tle)."""
+    dynamic_price_repository = DynamicPriceRepository(db)
+    weather = WeatherService(WeatherRepository(db), interactive=True)
+    price_service = SchedulePriceService(
+        UserRepository(db), TariffDefinitionRepository(db), DynamicMarketPriceResolver(dynamic_price_repository),
+    )
+    heat_pumps = HeatPumpService(weather, DeviceRepository(db))
+    return PlanService(
+        PlanningRepository(db), DayPlanRepository(db), price_service, dynamic_price_repository,
+        heat_pumps=heat_pumps,
+        background=DayBackgroundService(
+            HomeRepository(db), UserRepository(db).valid_profile,
+            PvForecastService(weather, DeviceRepository(db)), heat_pumps,
+        ),
+        market=DynamicMarketPriceResolver(dynamic_price_repository),
+    )
+
+
 def get_plan_service(
     db: Session = Depends(get_db),
     price_service: SchedulePriceService = Depends(get_schedule_price_service),
@@ -275,6 +296,17 @@ def get_plan_service(
         ),
         market=DynamicMarketPriceResolver(dynamic_price_repository),
     )
+
+
+def get_plan_factory():
+    """Jak zbudować planer w zadaniu w tle (testy podmieniają go na planer z cenami testowymi)."""
+    return build_plan_service
+
+
+def get_period_plan_service(
+    db: Session = Depends(get_db), plan_factory=Depends(get_plan_factory),
+) -> PeriodPlanService:
+    return PeriodPlanService(PeriodPlanRepository(db), plan_factory)
 
 
 def get_home_state_service(
