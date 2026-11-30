@@ -9,6 +9,7 @@ from fastapi import Depends
 from app.api.v1.deps import get_period_plan_service, get_plan_factory
 from app.database import get_db
 from app.models.DayPlan import DayPlan
+from app.models.EnergyReading import EnergyReading
 from app.models.PeriodPlanJob import PeriodPlanJob
 from app.repositories.period_plan_repository import PeriodPlanRepository
 from app.services.period_plan_service import PeriodPlanService, summarize
@@ -108,8 +109,34 @@ def test_period_is_ideal_plan_of_every_day_with_the_same_amounts_as_the_planner(
     assert all("nie pracowało żadne z zaznaczonych urządzeń" in day["error"] for day in idle)
     summary = job["summary"]
     assert (summary["basis"], summary["days_counted"], summary["days_skipped"]) == ("house", 1, 2)
-    assert summary["before"] == washing["house"]["cost_before"]
+    assert summary["before"] == pytest.approx(washing["house"]["cost_before"], abs=0.005)
     assert db.query(DayPlan).filter(DayPlan.user_id == owner.id).count() == 0
+
+
+def test_without_panels_the_bill_before_plan_is_exactly_the_file_readings_like_the_tariff_comparison(db, home, weather_cell):
+    owner = _house(db, home, [], pv_config={"mode": "none"})
+    _settings(owner, WASHER_SETTINGS)
+    file_id = client.get("/api/v1/energy-files", headers=_headers(owner)).json()["items"][0]["id"]
+    factory = lambda session: _service(session, _Market(rce=0.3))  # noqa: E731
+    app.dependency_overrides[get_plan_factory] = lambda: factory
+    app.dependency_overrides[get_period_plan_service] = lambda session=Depends(get_db): PeriodPlanService(
+        PeriodPlanRepository(session), factory, today=lambda: TODAY,
+    )
+    try:
+        _start(owner, file_id, **{"from": "2026-10-05", "to": "2026-10-05"})
+        job = _get(owner, file_id, **{"from": "2026-10-05", "to": "2026-10-05"}).json()
+    finally:
+        app.dependency_overrides.pop(get_plan_factory, None)
+        app.dependency_overrides.pop(get_period_plan_service, None)
+
+    readings = db.query(EnergyReading).filter(EnergyReading.energy_data_file_id == file_id).all()
+    day_kwh = sum(float(r.energy_kwh) for r in readings if r.measured_at.date() == date(2026, 10, 5))
+    summary = job["summary"]
+    # Cena 1 zł/kWh przez całą dobę: rachunek bez planu to kWh z odczytów pliku z tego dnia.
+    assert summary["basis"] == "house" and summary["before"] == pytest.approx(day_kwh, abs=0.005)
+    assert summary["before"] - summary["after"] == pytest.approx(summary["devices_before"] - summary["devices_after"], abs=0.011)
+    house = summary["house"]
+    assert house["rest_grid"] + house["plan_grid_before"] == pytest.approx(house["grid_before"], abs=0.011)
 
 
 def test_finished_result_returns_at_once_for_the_same_inputs_and_tariff_from_profile(period):
@@ -167,3 +194,57 @@ def test_other_users_file_is_not_found(period, home):
 
     assert _start(home.other, file_id).status_code == 404
     assert _get(home.other, file_id).status_code == 404
+
+
+def _job_with_summary(before, saving):
+    from datetime import datetime as dt
+    from uuid import uuid4
+
+    from app.schemas.period_plan import PeriodPlanOut
+
+    days = [_day("2025-07-01", 10.0, 10.0 - saving, {**_house_bill(10.0, 10.0 - saving), "cost_before": before,
+                                                       "cost_after": before - saving, "export_before": 0,
+                                                       "export_after": 0})]
+    return PeriodPlanOut(
+        id=uuid4(), status="done", file_id=uuid4(), date_from=date(2025, 7, 1), date_to=date(2025, 7, 1),
+        tariff_group="G13", tariff_dynamic=True, days_total=1, days_done=1, created_at=dt.now(timezone.utc),
+        updated_at=dt.now(timezone.utc), summary=summarize(days), days=days,
+    )
+
+
+class _Comparison:
+    def __init__(self, energy_cost):
+        from types import SimpleNamespace
+
+        self.tariffs = [SimpleNamespace(key="G13-dynamic", label="G13 z ceną dynamiczną", payable_gross=energy_cost + 51.99,
+                                        energy_cost_pln=energy_cost, monthly_fees_pln=51.99)]
+
+
+class _Files:
+    def __init__(self, energy_cost):
+        self.energy_cost = energy_cost
+
+    def get_tariff_comparison(self, source_id, user_id, date_from, date_to):
+        return _Comparison(self.energy_cost)
+
+
+def test_rounding_gap_to_the_tariff_comparison_is_closed_and_monthly_fees_come_from_it():
+    from types import SimpleNamespace
+
+    from app.api.v1.energy_files import _with_tariff_bill
+
+    job = _with_tariff_bill(_job_with_summary(554.12, 56.07), _Files(554.11), SimpleNamespace(id=None))
+
+    assert (job.summary.before, job.summary.after, job.summary.saving) == (554.11, 498.04, 56.07)
+    assert job.summary.house.cost_before == 554.11
+    assert (job.tariff_bill.monthly_fees, job.tariff_bill.payable_gross) == (51.99, pytest.approx(606.10))
+
+
+def test_a_real_difference_to_the_tariff_comparison_is_not_hidden():
+    from types import SimpleNamespace
+
+    from app.api.v1.energy_files import _with_tariff_bill
+
+    job = _with_tariff_bill(_job_with_summary(560.0, 5.0), _Files(554.11), SimpleNamespace(id=None))
+
+    assert job.summary.before == 560.0 and job.tariff_bill.energy_cost == 554.11

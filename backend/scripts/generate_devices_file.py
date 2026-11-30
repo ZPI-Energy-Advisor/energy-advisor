@@ -798,7 +798,91 @@ def generate_from_meter(meter_path: str, seed: int, device_set: str, with_water_
     devices[OTHER_DEVICE_ID] = device(OTHER_DEVICE_ID, "Inne urządzenia", "other", "Inne", "other", FIXED, max_power_kw=0.1)
     house = MeterHouse(start, end, meter, devices, block)
     split_meter(house, random.Random(seed))
-    return dump(build_document(house), decimals=METER_DECIMALS) + "\n"
+    document = build_document(house)
+    match_meter(document, start, meter, block)
+    return dump(document, decimals=METER_DECIMALS) + "\n"
+
+
+def _milli(value: float) -> int:
+    return round(value * 1000)
+
+
+def _shares(total: int, weights: list[float]) -> list[int]:
+    """`total` (Wh) rozdzielone proporcjonalnie do wag metodą największych reszt; bez wag po równo."""
+    weights = [max(weight, 0.0) for weight in weights]
+    if math.fsum(weights) <= 0:
+        weights = [1.0] * len(weights)
+    scale = math.fsum(weights)
+    exact = [total * weight / scale for weight in weights]
+    parts = [math.floor(value) for value in exact]
+    order = sorted(range(len(weights)), key=lambda index: exact[index] - parts[index], reverse=True)
+    for index in order[: total - sum(parts)]:
+        parts[index] += 1
+    return parts
+
+
+def match_meter(document: dict, start: datetime, meter: list[float], block: int) -> None:
+    """Domyka każdy odczyt licznika co do 0,001 kWh: profile urządzeń zaokrąglone do 0,001 kWh (tak je czyta
+    aplikacja), a „Inne” bierze resztę odczytu. Bez tego zaokrąglenia w kwadransach dawały ±0,002 kWh na godzinę
+    i plik urządzeń miał inny pobór niż plik licznika. Gdy urządzenia po zaokrągleniu przekraczają odczyt,
+    brakujące Wh zabieramy największym kwadransom urządzeń stałych."""
+    devices = {item["device_id"]: item for item in document["devices"]}
+    programs = {
+        (item["device_id"], program["program_id"]): program["profile_kwh"]
+        for item in document["devices"] for program in item.get("programs", [])
+    }
+    used = [0] * len(meter)
+    fixed: dict[int, list[tuple[dict, int]]] = defaultdict(list)
+    other_at: dict[int, tuple[dict, int]] = {}
+
+    def first_index(action: dict) -> int:
+        return int((datetime.fromisoformat(action["action_start"]).astimezone(timezone.utc) - start) / SLOT)
+
+    for action in document["energy_usage"]:
+        first = first_index(action)
+        if action["device_id"] == OTHER_DEVICE_ID:
+            for offset in range(len(action["profile_kwh"])):
+                other_at[first + offset] = (action, offset)
+            continue
+        if "profile_kwh" in action:
+            action["profile_kwh"] = [round(value, METER_DECIMALS) for value in action["profile_kwh"]]
+            profile = action["profile_kwh"]
+        else:
+            profile = programs[(action["device_id"], action["program_id"])]
+        is_fixed = "profile_kwh" in action and devices[action["device_id"]]["flexibility"]["mode"] == "fixed"
+        for offset, value in enumerate(profile):
+            index = first + offset
+            if 0 <= index < len(meter):
+                used[index] += _milli(value)
+                if is_fixed:
+                    fixed[index].append((action, offset))
+
+    for begin in range(0, len(meter), block):
+        indices = range(begin, min(begin + block, len(meter)))
+        left = _milli(math.fsum(meter[index] for index in indices)) - sum(used[index] for index in indices)
+        while left < 0:
+            candidates = [(action, offset) for index in indices for action, offset in fixed[index]
+                          if action["profile_kwh"][offset] > 0]
+            if not candidates:
+                raise ValueError(f"Urządzenia przekraczają odczyt licznika w kwadransie {begin}.")
+            action, offset = max(candidates, key=lambda item: item[0]["profile_kwh"][item[1]])
+            take = min(_milli(action["profile_kwh"][offset]), -left)
+            action["profile_kwh"][offset] = round(action["profile_kwh"][offset] - take / 1000, METER_DECIMALS)
+            left += take
+        slots = [index for index in indices if index in other_at]
+        if not slots:
+            continue
+        weights = [other_at[index][0]["profile_kwh"][other_at[index][1]] for index in slots]
+        for index, part in zip(slots, _shares(left, weights)):
+            action, offset = other_at[index]
+            action["profile_kwh"][offset] = part / 1000
+    peak = 0.0
+    for action in document["energy_usage"]:
+        if "profile_kwh" in action:
+            action["energy_kwh"] = round(math.fsum(action["profile_kwh"]), METER_DECIMALS)
+            if action["device_id"] == OTHER_DEVICE_ID:
+                peak = max(peak, max(action["profile_kwh"], default=0.0))
+    devices[OTHER_DEVICE_ID]["max_power_kw"] = max(0.1, math.ceil(peak / SLOT_HOURS * 10) / 10)
 
 
 def local_iso(moment: datetime) -> str:

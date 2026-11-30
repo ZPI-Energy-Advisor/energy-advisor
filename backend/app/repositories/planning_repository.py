@@ -54,6 +54,18 @@ class PlanningRepository:
             if programs[device.id] or device.device_type == EV_DEVICE_TYPE or device.device_type in AUTO_DEVICE_TYPES
         ]
 
+    def action_profiles(self, action_ids: list) -> dict:
+        """Zużycie akcji w kwadransach z plików: id akcji -> {początek kwadransa: kWh} (bez zastąpionych)."""
+        result = defaultdict(dict)
+        if action_ids:
+            rows = self.db.execute(
+                select(DeviceSlotUsage.device_action_id, DeviceSlotUsage.slot_start, DeviceSlotUsage.kwh)
+                .where(DeviceSlotUsage.device_action_id.in_(action_ids), DeviceSlotUsage.superseded.is_(False))
+            ).all()
+            for action_id, slot, kwh in rows:
+                result[action_id][slot] = result[action_id].get(slot, 0.0) + kwh
+        return result
+
     def device_actions(self, device_instance_ids: list) -> dict:
         """Akcje urządzeń z plików (historia zużycia), po czasie startu: id urządzenia -> lista akcji.
 
@@ -74,6 +86,31 @@ class PlanningRepository:
             ).scalars():
                 result[action.device_instance_id].append(action)
         return result
+
+    def day_readings(self, user_id: UUID, day: date, file_id: UUID | None = None) -> dict[datetime, float]:
+        """Odczyty pliku urządzeń z doby (czas lokalny -> kWh), tak jak liczy je porównanie taryf: wskazanego pliku
+        albo najnowszego pliku urządzeń, który obejmuje ten dzień. Pusty słownik, gdy takiego pliku nie ma."""
+        if file_id is None:
+            file_id = self.db.execute(
+                select(EnergyDataFile.id).where(
+                    EnergyDataFile.user_id == user_id,
+                    EnergyDataFile.status == EnergyDataFile.STATUS_COMPLETED,
+                    EnergyDataFile.source_type == EnergyDataFile.SOURCE_DEVICES,
+                    EnergyDataFile.data_start <= day,
+                    EnergyDataFile.data_end >= day,
+                ).order_by(EnergyDataFile.uploaded_at.desc()).limit(1)
+            ).scalar()
+        if file_id is None:
+            return {}
+        start = datetime.combine(day, datetime.min.time())
+        rows = self.db.execute(
+            select(EnergyReading.measured_at, EnergyReading.energy_kwh).where(
+                EnergyReading.energy_data_file_id == file_id,
+                EnergyReading.measured_at >= start,
+                EnergyReading.measured_at < start + timedelta(days=1),
+            )
+        ).all()
+        return {measured_at: float(kwh) for measured_at, kwh in rows}
 
     def device_file_periods(self, user_id: UUID) -> list[tuple[date, date]]:
         """Okresy wgranych plików urządzeń (pierwszy i ostatni dzień), po dacie początku. Pliki, które się nakładają

@@ -67,6 +67,13 @@ def summarize(days: list[dict]) -> dict:
         house = {name: round(sum(day["house"][name] for day in counted), 2) for name in HOUSE_FIELDS}
         house["export_kwh_before"] = round(sum(day.get("export_kwh_before") or 0.0 for day in counted), 2)
         house["export_kwh_after"] = round(sum(day.get("export_kwh_after") or 0.0 for day in counted), 2)
+        # Kwoty „według planu” to kwoty „bez planu” minus te same zaokrąglone różnice, więc tabela i kafle
+        # pokazują tę samą oszczędność co do grosza.
+        grid_saving = round(sum(day["house"]["grid_before"] - day["house"]["grid_after"] for day in counted), 2)
+        saving = round(sum(day["house"]["cost_before"] - day["house"]["cost_after"] for day in counted), 2)
+        house["grid_after"] = round(house["grid_before"] - grid_saving, 2)
+        house["plan_grid_after"] = round(house["plan_grid_before"] - grid_saving, 2)
+        house["cost_after"] = round(house["cost_before"] - saving, 2)
 
     def bill(day: dict) -> tuple[float, float]:
         if with_house:
@@ -80,8 +87,8 @@ def summarize(days: list[dict]) -> dict:
         month["days"] += 1
         month["before"] += before
         month["after"] += after
-    before = sum(bill(day)[0] for day in counted)
-    after = sum(bill(day)[1] for day in counted)
+    before = round(sum(bill(day)[0] for day in counted), 2)
+    after = round(before - round(sum(bill(day)[0] - bill(day)[1] for day in counted), 2), 2)
     count = len(counted)
     return {
         "days_counted": count,
@@ -177,6 +184,7 @@ class PeriodPlanService:
         return PeriodPlanOut(
             id=job.id,
             status=self._status(job),
+            file_id=job.file_id,
             date_from=job.date_from,
             date_to=job.date_to,
             tariff_group=job.tariff_group,
@@ -206,7 +214,7 @@ class PeriodPlanService:
             while day <= job.date_to:
                 if day.isoformat() not in done:
                     try:
-                        body = plans.compute(user, day, tariff)
+                        body = plans.compute(user, day, tariff, readings_file=job.file_id)
                         result = day_result(day, body)
                         job.pricing = job.pricing or body.get("pricing")
                     except HTTPException as error:

@@ -214,18 +214,28 @@ function PeriodResult({ job }) {
   const { summary } = job;
   const house = summary.basis === "house";
   const perDay = summary.saving_per_day;
+  // Z rachunkiem z porównania taryf: kwoty do zapłaty z opłatami miesięcznymi, jak na ekranie Taryfy.
+  const fees = house && job.tariff_bill ? job.tariff_bill.monthly_fees : null;
+  const before = summary.before + (fees ?? 0);
+  const after = summary.after + (fees ?? 0);
   const withPv = Boolean(summary.house?.export_before || summary.house?.export_after);
-  const amountHint = !house ? "koszt urządzeń z planu" : withPv ? "do zapłaty po odjęciu depozytu" : "rachunek za prąd, wszystkie urządzenia";
+  const amountHint = !house
+    ? "koszt urządzeń z planu"
+    : fees != null
+      ? `do zapłaty, w tym opłaty miesięczne ${formatPln(fees)}`
+      : withPv
+        ? "do zapłaty po odjęciu depozytu"
+        : "rachunek za prąd, wszystkie urządzenia";
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <StatTile label={house ? "Cały dom bez planu" : "Urządzenia bez planu"} value={formatPln(summary.before)} hint={amountHint} />
+        <StatTile label={house ? "Cały dom bez planu" : "Urządzenia bez planu"} value={formatPln(before)} hint={amountHint} />
         <StatTile
           label={house ? "Cały dom z planem idealnym" : "Urządzenia z planem idealnym"}
-          value={formatPln(summary.after)}
+          value={formatPln(after)}
           hint={amountHint}
         />
-        <StatTile label="Oszczędność" value={formatPln(summary.saving)} hint={percent(summary.saving, summary.before)} accent />
+        <StatTile label="Oszczędność" value={formatPln(summary.saving)} hint={percent(summary.saving, before)} accent />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <StatTile label="Średnio dziennie" value={perDay != null ? formatPln(perDay) : "–"} accent />
@@ -245,7 +255,8 @@ function PeriodResult({ job }) {
         <HouseBillTable
           house={summary.house}
           exportKwh={{ before: summary.house.export_kwh_before, after: summary.house.export_kwh_after }}
-          footnote={`Suma planów idealnych dni okresu (każda doba z nocą do 6:00), sama energia (bez opłat miesięcznych).${withPv ? " Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23." : ""}`}
+          monthlyFees={fees}
+          footnote={`Suma planów idealnych dni okresu: bez planu to odczyty pliku razy ceny kwadransów, jak w porównaniu taryf.${withPv ? " Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23." : ""}`}
         />
       )}
       {summary.months.length > 1 && <MonthTable months={summary.months} />}

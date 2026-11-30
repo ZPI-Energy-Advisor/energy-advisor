@@ -12,9 +12,9 @@ from app.models.PlanningTemplate import PlanningTemplate
 from app.models.UserProfile import UserProfile
 
 
-# Zmiana sposobu liczenia planów dni (np. rachunek całego domu bez paneli): wyniki policzone wcześniej
+# Zmiana sposobu liczenia planów dni (np. pompa i bojler z plików w dniu z plików): wyniki policzone wcześniej
 # są nieaktualne.
-CALCULATION_VERSION = 2
+CALCULATION_VERSION = 5
 
 
 class PeriodPlanRepository:

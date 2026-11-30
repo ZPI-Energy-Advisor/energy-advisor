@@ -170,6 +170,18 @@ describe("SchedulePage", () => {
     expect(screen.getAllByText("rachunek za prąd, wszystkie urządzenia")).toHaveLength(2);
   });
 
+  it("z rachunkiem z porównania taryf kwoty są do zapłaty z opłatami miesięcznymi, jak na ekranie Taryfy", async () => {
+    const tariff_bill = { label: "G13 z ceną dynamiczną", payable_gross: 71.99, energy_cost: 20, monthly_fees: 51.99 };
+    mockGet({ ...JOB, tariff_bill });
+    renderPage();
+
+    expect((await screen.findByText("Cały dom bez planu")).parentElement.textContent).toContain("71,99 zł");
+    expect(screen.getByText("Cały dom z planem idealnym").parentElement.textContent).toContain("63,99 zł");
+    const bill = screen.getByRole("region", { name: "Rachunek całego domu" });
+    const total = within(bill).getByText("Do zapłaty z opłatami miesięcznymi").closest("tr");
+    expect(within(total).getByText("71,99 zł")).toBeTruthy();
+  });
+
   it("dzień bez planu pokazuje powód zamiast kwot", async () => {
     mockGet({ ...JOB, days: [day("2026-10-19"), { date: "2026-10-20", error: "Brak cen dynamicznych." }] });
     renderPage();

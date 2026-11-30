@@ -21,7 +21,7 @@ function BillRow({ label, detail = null, before, after, strong = false }) {
 }
 
 // Rachunek całego domu w planie (ZP-154) albo w sumie planów idealnych okresu (ZP-155).
-export default function HouseBillTable({ house, exportKwh = null, restNote = null, footnote = null }) {
+export default function HouseBillTable({ house, exportKwh = null, restNote = null, footnote = null, monthlyFees = null }) {
   const withPv = Boolean(house.export_before || house.export_after || exportKwh?.before || exportKwh?.after);
   return (
     <section className={`${CARD_FLUSH} overflow-x-auto`} aria-label="Rachunek całego domu">
@@ -62,6 +62,17 @@ export default function HouseBillTable({ house, exportKwh = null, restNote = nul
                 after={-house.export_after}
               />
               <BillRow label="Do zapłaty po odjęciu depozytu" before={house.cost_before} after={house.cost_after} strong />
+            </>
+          )}
+          {monthlyFees != null && (
+            <>
+              <BillRow label="Opłaty miesięczne" detail="z porównania taryf, takie same bez planu i z planem" before={monthlyFees} after={monthlyFees} />
+              <BillRow
+                label="Do zapłaty z opłatami miesięcznymi"
+                before={house.cost_before + monthlyFees}
+                after={house.cost_after + monthlyFees}
+                strong
+              />
             </>
           )}
         </tbody>

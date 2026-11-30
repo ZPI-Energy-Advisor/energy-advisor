@@ -57,12 +57,22 @@ class PeriodPlanDayOut(BaseModel):
     error: str | None = None
 
 
+class PeriodTariffBillOut(BaseModel):
+    # Rachunek tej taryfy za okres z porównania taryf (ten sam plik i okres): do zapłaty, część za kWh i opłaty
+    # miesięczne, które są takie same bez planu i z planem.
+    label: str
+    payable_gross: float
+    energy_cost: float
+    monthly_fees: float
+
+
 class PeriodPlanOut(BaseModel):
     """Optymalizacja okresu (ZP-155): plan idealny każdego dnia liczony w tle i suma okresu."""
 
     id: UUID
     # `interrupted`: liczenie stanęło (np. restart backendu); ponowne zlecenie wznawia je od brakującego dnia.
     status: Literal["running", "done", "failed", "interrupted"]
+    file_id: UUID
     date_from: date
     date_to: date
     tariff_group: str | None = None
@@ -76,4 +86,5 @@ class PeriodPlanOut(BaseModel):
     updated_at: datetime
     error: str | None = None
     summary: PeriodPlanSummaryOut | None = None
+    tariff_bill: PeriodTariffBillOut | None = None
     days: list[PeriodPlanDayOut] = []

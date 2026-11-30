@@ -6,8 +6,8 @@ zanim cokolwiek zostanie dla urządzeń z planu.
   minus średnie zużycie urządzeń elastycznych z plików urządzeń (te układa plan albo liczy doba urządzeń spoza
   planu). Bez tego dom z plikiem urządzeń z samą pralką i autem miałby prawie całą produkcję jako nadwyżkę.
 
-O każdej porze bierzemy większą z dwóch wartości: plik urządzeń z kompletem urządzeń daje to samo co licznik,
-a niepełny plik uzupełnia licznik.
+W każdej godzinie bierzemy większą z dwóch wartości: plik urządzeń z kompletem urządzeń daje to samo co licznik,
+a niepełny plik uzupełnia licznik (po równo w kwadransach godziny).
 """
 
 from datetime import date, datetime, timedelta
@@ -52,7 +52,18 @@ def rest_of_home(
     meter_rest = {
         minute: max(kwh - flexible_average.get(minute, 0.0), 0.0) for minute, kwh in house_average.items()
     }
+    # Licznik bywa godzinowy (godzina rozłożona po równo na kwadranse), więc porównujemy godziny, a nie kwadranse:
+    # większa z dwóch wartości w każdym kwadransie zawyżałaby godzinę. Urządzenia stałe zostają w swoich kwadransach,
+    # a to, czego licznik pokazał w godzinie więcej, dzielimy po równo na jej kwadranse.
     minutes = set(devices_average) | set(meter_rest)
-    combined = {minute: max(devices_average.get(minute, 0.0), meter_rest.get(minute, 0.0)) for minute in minutes}
+    by_hour: dict[int, list[int]] = {}
+    for minute in minutes:
+        by_hour.setdefault(minute // 60, []).append(minute)
+    combined = {}
+    for quarters in by_hour.values():
+        devices_hour = sum(devices_average.get(minute, 0.0) for minute in quarters)
+        missing = max(sum(meter_rest.get(minute, 0.0) for minute in quarters) - devices_hour, 0.0) / len(quarters)
+        for minute in quarters:
+            combined[minute] = devices_average.get(minute, 0.0) + missing
     source = METER if sum(meter_rest.values()) > sum(devices_average.values()) + 1e-9 else DEVICES
     return combined, source
