@@ -54,6 +54,17 @@ def _balance(production_kwh=0.0, base=0.0, buy=1.0, sell=0.3):
 # Rachunek godzinowy
 
 
+def test_whole_house_bill_is_rest_of_house_plus_device_cost():
+    balance = _balance(production_kwh=2.0, base=0.1, buy=1.0, sell=0.3)
+    device = {HOUR + Q: 1.0}
+
+    assert balance.bill() == pytest.approx((5 * 4 * 0.1 * 1.0, (2.0 - 0.4) * 0.3))
+    bought, sold = balance.bill(device)
+    assert (bought, sold) == pytest.approx((5 * 4 * 0.1 * 1.0, (2.0 - 1.4) * 0.3))
+    rest_bought, rest_sold = balance.bill()
+    assert (bought - sold) - (rest_bought - rest_sold) == pytest.approx(balance.delta({}, device))
+
+
 def test_without_production_device_costs_energy_times_price():
     balance = _balance(production_kwh=0.0)
 
@@ -236,6 +247,26 @@ def test_ev_charges_first_from_surplus():
     assert used <= {HOUR + index * Q for index in range(4)}
 
 
+def test_ev_fills_the_hour_with_negative_price_even_when_its_first_kwh_only_eat_the_surplus():
+    from app.services.scheduling import INTERRUPTIBLE
+
+    sunny, dark = HOUR, HOUR + timedelta(hours=2)
+    buy = {sunny + index * Q: -1.5 for index in range(4)} | {dark + index * Q: -0.4 for index in range(4)}
+    balance = HouseBalance({}, _quarters(sunny, [0.5] * 4), buy, {sunny: 0.0})
+    session = ScheduleAction(
+        action_id="auto", device_id="dev_ev_01", start=dark, profile_kwh=[1.0] * 4,
+        mode=INTERRUPTIBLE, window_start=sunny, window_end=dark + timedelta(hours=1), max_slot_kwh=1.0,
+    )
+
+    result = schedule([session], buy, balance=balance)
+
+    planned = result.actions[0]
+    used = {planned.start + index * Q for index, kwh in enumerate(planned.profile_kwh) if kwh}
+    # Godzina ze słońcem: 2 kWh z paneli i 2 kWh z sieci po -1,5 zł daje -3 zł, a godzina bez słońca -1,6 zł.
+    assert used == {sunny + index * Q for index in range(4)}
+    assert balance.delta({}, by_slot([(planned.start, planned.profile_kwh)])) == pytest.approx(-3.0)
+
+
 # Plan przez API
 
 
@@ -317,6 +348,9 @@ def test_sunny_day_moves_washer_into_panel_hours_even_on_g11(db, home, weather_c
     hours = pv["hours"]
     assert [hour["start"][11:16] for hour in hours] == ["12:00", "13:00", "14:00", "15:00"]
     assert sum(hour["planned_kwh"] for hour in hours) == pytest.approx(pv["planned_kwh"], abs=0.02)
+    house = plan["house"]
+    assert house["cost_before"] - house["cost_after"] == pytest.approx(plan["saving"], abs=0.021)
+    assert house["export_before"] == pytest.approx(pv["before"]["export_pln"], abs=0.011)
     assert sum(hour["forecast_kwh"] for hour in hours) == pytest.approx(pv["forecast_kwh"], abs=0.02)
     assert sum(hour["export_kwh"] for hour in hours) == pytest.approx(pv["after"]["export_kwh"], abs=0.02)
     assert sum(hour["plan_kwh"] for hour in hours) == pytest.approx(washer["energy_kwh"], abs=0.01)
