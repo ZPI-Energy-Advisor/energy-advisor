@@ -12,6 +12,11 @@ from app.models.PlanningTemplate import PlanningTemplate
 from app.models.UserProfile import UserProfile
 
 
+# Zmiana sposobu liczenia planów dni (np. rachunek całego domu bez paneli): wyniki policzone wcześniej
+# są nieaktualne.
+CALCULATION_VERSION = 2
+
+
 class PeriodPlanRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -26,6 +31,7 @@ class PeriodPlanRepository:
         profile = self.db.get(UserProfile, user_id)
         template = self.db.get(PlanningTemplate, user_id)
         data = {
+            "version": CALCULATION_VERSION,
             "files": [[str(file_id), uploaded.isoformat() if uploaded else None] for file_id, uploaded in files],
             "profile": None if profile is None else [profile.base_info, profile.consumption_and_tariff, profile.pv_config],
             "plan": None if template is None else template.devices,

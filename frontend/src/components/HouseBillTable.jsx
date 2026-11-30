@@ -22,6 +22,7 @@ function BillRow({ label, detail = null, before, after, strong = false }) {
 
 // Rachunek całego domu w planie (ZP-154) albo w sumie planów idealnych okresu (ZP-155).
 export default function HouseBillTable({ house, exportKwh = null, restNote = null, footnote = null }) {
+  const withPv = Boolean(house.export_before || house.export_after || exportKwh?.before || exportKwh?.after);
   return (
     <section className={`${CARD_FLUSH} overflow-x-auto`} aria-label="Rachunek całego domu">
       <table className={WIDE_TABLE}>
@@ -42,18 +43,27 @@ export default function HouseBillTable({ house, exportKwh = null, restNote = nul
           />
           <BillRow
             label="Pozostałe urządzenia (stałe)"
-            detail={`${formatKwh(house.rest_kwh)}, zapłata za prąd z sieci; panele pokrywają je najpierw${restNote ? `; ${restNote}` : ""}`}
+            detail={`${formatKwh(house.rest_kwh)}, zapłata za prąd z sieci${withPv ? "; panele pokrywają je najpierw" : ""}${restNote ? `; ${restNote}` : ""}`}
             before={house.rest_grid}
             after={house.rest_grid}
           />
-          <BillRow label="Prąd z sieci razem" before={house.grid_before} after={house.grid_after} strong />
           <BillRow
-            label="Oddanie nadwyżki z paneli do depozytu"
-            detail={exportKwh ? `${formatKwh(exportKwh.before)} bez planu, ${formatKwh(exportKwh.after)} według planu` : null}
-            before={-house.export_before}
-            after={-house.export_after}
+            label={withPv ? "Prąd z sieci razem" : "Do zapłaty razem"}
+            before={house.grid_before}
+            after={house.grid_after}
+            strong
           />
-          <BillRow label="Do zapłaty po odjęciu depozytu" before={house.cost_before} after={house.cost_after} strong />
+          {withPv && (
+            <>
+              <BillRow
+                label="Oddanie nadwyżki z paneli do depozytu"
+                detail={exportKwh ? `${formatKwh(exportKwh.before)} bez planu, ${formatKwh(exportKwh.after)} według planu` : null}
+                before={-house.export_before}
+                after={-house.export_after}
+              />
+              <BillRow label="Do zapłaty po odjęciu depozytu" before={house.cost_before} after={house.cost_after} strong />
+            </>
+          )}
         </tbody>
       </table>
       {footnote && <p className="px-4 py-3 text-xs text-gray-500">{footnote}</p>}

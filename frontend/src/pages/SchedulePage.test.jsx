@@ -159,6 +159,17 @@ describe("SchedulePage", () => {
     expect(post.mock.calls[0][2].params.restart).toBe(true);
   });
 
+  it("dom bez paneli: rachunek wszystkich urządzeń bez wierszy depozytu", async () => {
+    const house = { ...JOB.summary.house, export_before: 0, export_after: 0, export_kwh_before: 0, export_kwh_after: 0 };
+    mockGet({ ...JOB, summary: { ...JOB.summary, house } });
+    renderPage();
+
+    const bill = await screen.findByRole("region", { name: "Rachunek całego domu" });
+    expect(within(bill).getByText("Do zapłaty razem")).toBeTruthy();
+    expect(within(bill).queryByText("Oddanie nadwyżki z paneli do depozytu")).toBeNull();
+    expect(screen.getAllByText("rachunek za prąd, wszystkie urządzenia")).toHaveLength(2);
+  });
+
   it("dzień bez planu pokazuje powód zamiast kwot", async () => {
     mockGet({ ...JOB, days: [day("2026-10-19"), { date: "2026-10-20", error: "Brak cen dynamicznych." }] });
     renderPage();

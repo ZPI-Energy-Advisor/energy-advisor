@@ -214,7 +214,8 @@ function PeriodResult({ job }) {
   const { summary } = job;
   const house = summary.basis === "house";
   const perDay = summary.saving_per_day;
-  const amountHint = house ? "do zapłaty po odjęciu depozytu" : "koszt urządzeń z planu";
+  const withPv = Boolean(summary.house?.export_before || summary.house?.export_after);
+  const amountHint = !house ? "koszt urządzeń z planu" : withPv ? "do zapłaty po odjęciu depozytu" : "rachunek za prąd, wszystkie urządzenia";
   return (
     <>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -244,7 +245,7 @@ function PeriodResult({ job }) {
         <HouseBillTable
           house={summary.house}
           exportKwh={{ before: summary.house.export_kwh_before, after: summary.house.export_kwh_after }}
-          footnote="Suma planów idealnych dni okresu (każda doba z nocą do 6:00), sama energia (bez opłat miesięcznych). Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23."
+          footnote={`Suma planów idealnych dni okresu (każda doba z nocą do 6:00), sama energia (bez opłat miesięcznych).${withPv ? " Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23." : ""}`}
         />
       )}
       {summary.months.length > 1 && <MonthTable months={summary.months} />}

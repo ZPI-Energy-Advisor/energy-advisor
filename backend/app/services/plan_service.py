@@ -690,6 +690,10 @@ class PlanService:
             body["pv"] = pv.out()
             body["balance"] = pv.balance.to_json()
             body["house"] = self._house_bill(result, pv.balance)
+        elif background is not None:
+            # Dom bez paneli: rachunek całego domu to reszta domu i urządzenia z planu po cenach kwadransów.
+            base, _ = self._rest_base(build, user, plan_date, slots, background)
+            body["house"] = self._house_bill(result, HouseBalance(base, {}, prices, {}))
         return body
 
     def current(self, user: User) -> DayPlanOut | None:
@@ -1224,13 +1228,7 @@ class PlanService:
             uncertainty, source = 0.0, ARCHIVE
         production = {slot: kwh * (1 - uncertainty) for slot, kwh in forecast_production(snapshot).items()}
 
-        average, rest_source = self._rest_of_home(build, user, plan_date, profile)
-        base: dict[datetime, float] = {slot: average.get(clock_minute(slot), 0.0) for slot in slots}
-        for run in background.runs:
-            for index, kwh in enumerate(run.profile_kwh):
-                moment = run.start + index * SLOT
-                if kwh > 0 and moment in base:
-                    base[moment] += kwh
+        base, rest_source = self._rest_base(build, user, plan_date, slots, background)
 
         valuation = ExportValuation(self.market, profile)
         sell: dict[datetime, float] = {}
@@ -1257,6 +1255,18 @@ class PlanService:
             plan_date=plan_date,
             rest_source=rest_source,
         )
+
+    def _rest_base(self, build: _Build, user: User, plan_date: date, slots: list[datetime],
+                   background: DayBackground) -> tuple[dict[datetime, float], str]:
+        """Zużycie reszty domu w kwadransach planu i urządzeń spoza planu z doby oraz skąd jest (pliki, licznik)."""
+        average, source = self._rest_of_home(build, user, plan_date, self.background.profile_of(user.id))
+        base = {slot: average.get(clock_minute(slot), 0.0) for slot in slots}
+        for run in background.runs:
+            for index, kwh in enumerate(run.profile_kwh):
+                moment = run.start + index * SLOT
+                if kwh > 0 and moment in base:
+                    base[moment] += kwh
+        return base, source
 
     def _rest_of_home(self, build: _Build, user: User, plan_date: date, profile) -> tuple[dict[int, float], str]:
         """Zwykłe zużycie reszty domu o każdej porze (house_load.py): z urządzeń stałych z plików, a gdy jest licznik,

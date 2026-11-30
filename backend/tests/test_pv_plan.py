@@ -387,6 +387,10 @@ def test_no_weather_plans_without_panels_and_says_so(db, home, weather_cell):
     plan = _plan(owner, _Market(rce=0.3))
 
     assert plan["pv"] is None and plan["weather"] is None and plan["pv_reason"] == "no_weather"
+    house = plan["house"]
+    assert (house["export_before"], house["export_after"]) == (0, 0)
+    assert house["cost_before"] == house["grid_before"] and house["cost_after"] == house["grid_after"]
+    assert house["cost_before"] - house["cost_after"] == pytest.approx(plan["saving"], abs=0.021)
     assert plan["items"][0]["status"] == "unchanged" and plan["items"][0]["pv_kwh"] is None
     assert any("nie liczy na prąd z paneli" in note for note in plan["notes"])
 

@@ -60,18 +60,19 @@ function PlanAmounts({ plan }) {
       </div>
     );
   }
+  const houseHint = plan.pv ? "do zapłaty po odjęciu depozytu" : "rachunek za prąd, wszystkie urządzenia";
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-3">
-        <Amount label="Cały dom bez planu" value={house.cost_before} hint="do zapłaty po odjęciu depozytu" />
-        <Amount label="Cały dom według planu" value={house.cost_after} hint="do zapłaty po odjęciu depozytu" />
+        <Amount label="Cały dom bez planu" value={house.cost_before} hint={houseHint} />
+        <Amount label="Cały dom według planu" value={house.cost_after} hint={houseHint} />
         <Amount label="Oszczędność" value={plan.saving} hint={savingPercent(plan)} accent />
       </div>
       <HouseBillTable
         house={plan.house}
         exportKwh={plan.pv?.before && plan.pv?.after ? { before: plan.pv.before.export_kwh, after: plan.pv.after.export_kwh } : null}
         restNote={plan.kind === "past_day" ? null : "zużycie to średnia z ostatnich 7 dni w plikach"}
-        footnote="Doba planu i noc do 6:00, sama energia (bez opłat miesięcznych). Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23."
+        footnote={`Doba planu i noc do 6:00, sama energia (bez opłat miesięcznych).${plan.pv ? " Prąd z paneli zużyty w domu nic nie kosztuje, a nadwyżka idzie do depozytu po RCE × 1,23." : ""}`}
       />
     </div>
   );
