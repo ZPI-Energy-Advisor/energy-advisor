@@ -274,9 +274,44 @@ def test_from_meter_devices_add_up_to_meter_in_every_quarter(tmp_path, hourly):
 
     assert validation.returncode == 0, validation.stdout
     assert devices.keys() == metered.keys()
-    assert max(abs(devices[moment] - metered[moment]) for moment in metered) <= 0.001
+    if hourly:
+        # Licznik godzinowy zna tylko sumę godziny: urządzenia muszą się z nią zgadzać, a nie z jej czwartą częścią.
+        metered, devices = _by_hour(metered), _by_hour(devices)
+    # Plik zapisuje kWh co 0,001, więc godzina może mieć zaokrąglenie z czterech kwadransów.
+    assert max(abs(devices[moment] - metered[moment]) for moment in metered) <= (0.0025 if hourly else 0.001)
     assert other < 0.15 * sum(metered.values())
     assert {"dev_wm_01", "dev_dw_01", "dev_ev_01", "dev_hp_01"} <= {a["device_id"] for a in document["energy_usage"]}
+
+
+def _by_hour(quarters: dict) -> dict:
+    hours: dict = {}
+    for moment, kwh in quarters.items():
+        hour = moment.replace(minute=0)
+        hours[hour] = hours.get(hour, 0.0) + kwh
+    return hours
+
+
+def test_hourly_meter_lets_programs_use_more_at_the_start_of_the_hour(tmp_path):
+    meter = _hourly_meter(tmp_path / "licznik.csv")
+    split = tmp_path / "godzinowy.json"
+    generate(split, "--from-meter", meter, "--seed", 7)
+
+    document = json.loads(split.read_text(encoding="utf-8"))
+    washes = [a for a in document["energy_usage"] if a["device_id"] in ("dev_wm_01", "dev_dw_01")]
+    # Program ma swój kształt (różne kWh w kwadransach), choć licznik podaje tylko sumy godzin.
+    assert len(washes) >= 20
+
+
+def test_from_meter_with_water_heater_takes_heating_from_the_meter(tmp_path):
+    path = tmp_path / "dom.json"
+    generate(path, "--from-meter", METER_DEMO, "--seed", 7, "--with-water-heater")
+
+    document = json.loads(path.read_text(encoding="utf-8"))
+    heating = [a for a in document["energy_usage"] if a["device_id"] == "dev_wh_01"]
+    metered, devices = _quarters(METER_DEMO), _quarters(path)
+    assert run_script(VALIDATOR, path).returncode == 0
+    assert heating and all(0.3 <= a["energy_kwh"] <= 2.2 for a in heating)
+    assert max(abs(devices[moment] - metered[moment]) for moment in metered) <= 0.001
 
 
 def test_from_meter_same_seed_gives_identical_file(tmp_path):
