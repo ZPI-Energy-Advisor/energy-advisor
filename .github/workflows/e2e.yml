@@ -1,0 +1,90 @@
+name: Testy E2E (Playwright)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Pobranie kodu
+        uses: actions/checkout@v4
+
+      - name: Konfiguracja (.env)
+        run: |
+          {
+            echo "POSTGRES_USER=postgres"
+            echo "POSTGRES_PASSWORD=postgres"
+            echo "POSTGRES_DB=energy_advisor"
+            echo "POSTGRES_HOST=db"
+            echo "ACCESS_TOKEN_EXPIRATION_MINUTES=60"
+            echo "REFRESH_TOKEN_EXPIRATION_DAYS=7"
+            echo "SIGNATURE_ALGORITHM=HS256"
+            echo "CORS_ORIGINS=http://localhost:5173"
+            echo "RATE_LIMIT_ENABLED=false"
+            echo "HUB_URL=http://hub:9100"
+            python3 backend/scripts/generate_secrets.py
+          } > .env
+
+      - name: Start aplikacji (docker compose)
+        run: docker compose up -d --build
+
+      - name: Czekanie na aplikację
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:5173/api/v1/legal/privacy-policy > /dev/null; then
+              echo "Aplikacja gotowa"; exit 0
+            fi
+            sleep 5
+          done
+          echo "Aplikacja nie wstała w 5 minut"; docker compose ps; exit 1
+
+      - name: Cennik taryf
+        run: docker compose exec -T backend python scripts/load_tariffs.py data/tariffs
+
+      - name: Konfiguracja Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Instalacja Playwrighta
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Testy E2E
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://localhost:5173
+        run: npx playwright test
+
+      - name: Raport Playwrighta
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
+      - name: Logi kontenerów
+        if: failure()
+        run: docker compose logs --no-color --tail=300
+
+      - name: Sprzątanie
+        if: always()
+        run: docker compose down -v

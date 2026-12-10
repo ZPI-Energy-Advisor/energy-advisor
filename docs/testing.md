@@ -49,7 +49,8 @@ przy starcie. Jeśli baza jest niedostępna, testy wymagające bazy są pomijane
 Workflowy w [.github/workflows](../.github/workflows) uruchamiają dla każdego pull requesta do `main`:
 
 - backend: lint (ruff), migracje Alembic na czystej bazie, testy (pytest),
-- frontend: build produkcyjny (Vite).
+- frontend: build produkcyjny (Vite),
+- testy end-to-end (Playwright) na całej aplikacji z docker compose, zob. [testy-e2e.md](testy-e2e.md).
 
 Zielony wynik obu workflowów jest wymagany do zmergowania pull requesta.
 
