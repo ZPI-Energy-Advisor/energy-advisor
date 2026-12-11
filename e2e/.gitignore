@@ -1,0 +1,5 @@
+node_modules/
+# Sesja konta testowego z setupu (tokeny), wyniki i raport Playwrighta
+.auth/
+test-results/
+playwright-report/
