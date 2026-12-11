@@ -52,24 +52,17 @@ jobs:
       - name: Cennik taryf
         run: docker compose exec -T backend python scripts/load_tariffs.py data/tariffs
 
-      - name: Konfiguracja Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
-
-      - name: Instalacja Playwrighta
-        working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-
+      # Testy w oficjalnym obrazie Playwrighta: przeglądarka i jej biblioteki są w obrazie, więc nie zależą od
+      # wersji Ubuntu na runnerze (`playwright install --with-deps` nie zna pakietów nowszych wydań).
+      # Wersja obrazu = wersja @playwright/test z package-lock.json.
       - name: Testy E2E
-        working-directory: e2e
-        env:
-          E2E_BASE_URL: http://localhost:5173
-        run: npx playwright test
+        run: |
+          version=$(node -p "require('./e2e/package-lock.json').packages['node_modules/@playwright/test'].version")
+          docker run --rm --network host --ipc host \
+            -v "$PWD:/work" -w /work/e2e \
+            -e CI=true -e E2E_BASE_URL=http://localhost:5173 \
+            "mcr.microsoft.com/playwright:v${version}-noble" \
+            sh -c "npm ci && npx playwright test"
 
       - name: Raport Playwrighta
         if: failure()
