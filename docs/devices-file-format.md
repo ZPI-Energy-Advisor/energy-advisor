@@ -9,7 +9,7 @@ historia ich pracy. Na jego podstawie aplikacja:
 - odtwarza dom w symulacji Smart Home (hub i urządzenia na portach localhosta).
 
 Przykładowy plik: [`frontend/public/samples/devices-example.json`](../frontend/public/samples/devices-example.json)
-(24 urządzenia, 2 doby, link do pobrania na ekranie importu).
+(24 urządzenia, 2 doby). Na ekranie importu są do pobrania dłuższe pliki z `frontend/public/samples` (30 dni).
 
 Strukturę pliku (pola, typy, słowniki, formaty) opisuje formalnie JSON Schema
 [`backend/app/parsers/devices_file.schema.json`](../backend/app/parsers/devices_file.schema.json).
@@ -44,6 +44,9 @@ python backend/scripts/generate_devices_file.py --start 2026-10-01 --days 30 --s
 | `--devices` | `full` | `standard`: bez EV, pompy ciepła i rekuperatora; `full`: wszystkie urządzenia |
 | `--with-pv` | wyłączone | dodaje instalację PV; produkcja z pogody z `--weather` |
 | `--weather` | wymagany z `--with-pv` | plik pogody (JSON); gdy go nie ma, generator pobiera pogodę z Open-Meteo i go zapisuje. Bez PV daje temperaturę pompie ciepła |
+| `--weather-error` | wyłączone | produkcja PV odbiega od pogody jak w prawdziwej instalacji (dzienny błąd ok. 5–30%, rzadkie przerwy falownika) |
+| `--with-water-heater` | wyłączone | dodaje bojler elektryczny (`water_heater`) |
+| `--ev-charges-per-week` | losowo 3–4 | ile razy w tygodniu ładowane jest auto (1–7) |
 | `--area-m2`, `--year-built`, `--residents` | `120`, `2010`, `3` | dom dla pompy ciepła: zużycie z temperatury według modelu z [heat-pump.md](heat-pump.md) |
 | `--latitude`, `--longitude` | `51.1`, `17.0` (Wrocław) | miejsce domu przy pobieraniu pogody |
 | `--pv-array` | `6/35/0` | grupa paneli `KWP/NACHYLENIE/AZYMUT` (0 = południe, −90 = wschód); można podać kilka |
@@ -232,7 +235,7 @@ przy odczycie, więc zmiana reguł działa też dla wcześniej wgranych plików.
 
 Zalecane ustawienia: pralka, zmywarka i suszarka `shiftable` z oknem dziennym; pompa ciepła
 `shiftable` z `max_shift_min: 60`; bojler (`water_heater`) `shiftable`; ładowarka EV `interruptible`;
-pozostałe `fixed`. Pompę ciepła i bojler plan na jutro (ZP-112) układa z ich historii w pliku.
+pozostałe `fixed`. Pompę ciepła i bojler plan na jutro układa z modelu domu i ich historii w plikach ([heat-pump.md](heat-pump.md)).
 
 ### `programs`
 
@@ -319,6 +322,6 @@ schematu reguły z kodu nie są sprawdzane, bo wynikałyby z tych samych błęd�
 13. Sesja EV ma `deadline` i spełnia `plugged_in ≤ action_start < action_end ≤ deadline`;
     `plugged_in` i `deadline` nie występują przy innych urządzeniach.
 14. Łączny pobór domu w żadnym kwadransie nie przekracza limitu przyłącza (w walidatorze
-    parametr `--max-grid-kw`). Import w aplikacji na razie tej reguły nie sprawdza, bo profil
-    użytkownika nie ma jeszcze mocy przyłączeniowej.
+    parametr `--max-grid-kw`). Import w aplikacji tej reguły nie sprawdza; limit przyłącza z profilu
+    uwzględnia plan na jutro.
 

@@ -70,6 +70,7 @@ Zwrotu niewykorzystanej nadpłaty (20% przy RCEm, 30% przy RCE) nie modelujemy.
 app/providers/prices/
   base.py               PriceProvider (kontrakt), PricePoint (DTO), wyjątki
   pse_provider.py       adapter PSE: HTTP, stronicowanie nextLink, mapowanie na UTC
+  pse_rcem_provider.py  RCEm: tabela ze strony PSE
   retrying_provider.py  dekorator: retry z backoffem 2s/4s/8s dla błędów przejściowych
 app/repositories/
   dynamic_price_repository.py    upsert (ON CONFLICT), odczyty

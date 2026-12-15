@@ -48,11 +48,14 @@ przy starcie. Jeśli baza jest niedostępna, testy wymagające bazy są pomijane
 
 Workflowy w [.github/workflows](../.github/workflows) uruchamiają dla każdego pull requesta do `main`:
 
-- backend: lint (ruff), migracje Alembic na czystej bazie, testy (pytest),
-- frontend: build produkcyjny (Vite),
+- backend i hub: audyt zależności (pip-audit), lint (ruff), migracje Alembic na czystej bazie, testy (pytest),
+- frontend: audyt zależności (`npm audit`), testy (Vitest), build produkcyjny (Vite),
 - testy end-to-end (Playwright) na całej aplikacji z docker compose, zob. [testy-e2e.md](testy-e2e.md).
 
-Zielony wynik obu workflowów jest wymagany do zmergowania pull requesta.
+Zielony wynik workflowów jest wymagany do zmergowania pull requesta.
+
+Testy frontendu uruchamia `npm test` w katalogu `frontend`, testy huba `python -m pytest tests/` w katalogu
+`smart-home-hub`.
 
 ## Fixtures
 
