@@ -50,7 +50,7 @@ zaniżałby współczynnik. Dom bez pliku urządzeń z PV ma współczynnik 0,8 
 
 ### Jakość na danych demo
 
-Plik demo to `devices_demo_30d.json`: Wrocław, październik 2026, 6 kWp na południe, 35°. Produkcja jest
+Plik demo to `backend/tests/fixtures/devices_demo_30d.json`: Wrocław, październik 2026, 6 kWp na południe, 35°. Produkcja jest
 wygenerowana z prawdziwej pogody modelem bogatszym niż prognoza (zob. [devices-file-format.md](devices-file-format.md)).
 Wyniki kalibracji:
 

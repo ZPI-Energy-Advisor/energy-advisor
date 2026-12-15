@@ -1,18 +1,26 @@
-# React + Vite
+# Frontend Energy Advisor
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplikacja webowa w React (Vite, Tailwind CSS, Recharts), instalowana na telefonie jako PWA. Uruchomienie całego
+systemu i konfiguracja: [README w katalogu głównym](../README.md).
 
-Currently, two official plugins are available:
+```bash
+npm install
+npm run dev     # serwer Vite z przeładowaniem na żywo, http://localhost:5173
+npm test        # testy Vitest
+npm run lint    # ESLint
+npm run build   # wersja produkcyjna w dist/
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Serwer Vite przekazuje zapytania `/api/v1` do backendu, więc `VITE_API_URL` w `.env` zostaje puste.
 
-## React Compiler
+| Katalog | Zawartość |
+|---|---|
+| `src/pages` | Ekrany aplikacji (pulpit, taryfy, ceny dynamiczne, fotowoltaika, optymalizacja, mój dom, plan na jutro, profil, import) |
+| `src/components` | Wspólne komponenty i wykresy |
+| `src/api` | Klient HTTP (Axios) z odświeżaniem sesji |
+| `src/context` | Stan wspólny: zalogowany użytkownik i wybrany plik |
+| `src/hooks`, `src/utils` | Hooki pobierające dane z API i funkcje pomocnicze |
+| `src/pwa` | Rejestracja service workera |
+| `public/samples` | Przykładowe pliki do pobrania na ekranie importu |
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
-
-Note: This will impact Vite dev & build performances.
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Wspólne zasady wyglądu i formatów: [docs/frontend-ui.md](../docs/frontend-ui.md).

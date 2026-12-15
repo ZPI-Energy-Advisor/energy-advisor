@@ -5,15 +5,16 @@ kwadransów był najmniejszy. To czysta funkcja, bez bazy i bez wiedzy o taryfac
 poprawy historycznego okresu i do planu na przyszłość: różni je tylko to, skąd pochodzą akcje i ceny.
 
 ```python
-schedule(actions, prices, max_grid_kw=None) -> ScheduleResult
+schedule(actions, prices, max_grid_kw=None, balance=None) -> ScheduleResult
 ```
 
 - `actions`: lista `ScheduleAction`; z pliku urządzeń buduje ją `actions_from_devices`.
-- `prices`: słownik początek kwadransa (UTC) → cena za kWh. Dziś ceny taryfy dynamicznej.
-- `max_grid_kw`: limit przyłącza; `None` go wyłącza. Ekran Optymalizacja podaje moc umowną z profilu.
+- `prices`: słownik początek kwadransa (UTC) → cena za kWh w taryfie.
+- `max_grid_kw`: limit przyłącza; `None` go wyłącza. Plan podaje moc umowną z profilu.
+- `balance`: bilans domu z prognozą PV (`HouseBalance`); z nim koszt urządzenia to zmiana rachunku domu
+  w godzinach (niżej, „Nadwyżka PV”), a bez niego energia × cena.
 
 Obsługiwane są tryby `fixed`, `shiftable` i `interruptible` (ładowanie EV).
-Produkcja PV nie trafia na wejście, bo w wycenie nie pomniejsza zużycia.
 
 ## Ładowanie EV (`interruptible`)
 
@@ -118,9 +119,24 @@ Błędy:
 | 404 | plik nie istnieje albo należy do innego użytkownika; brak taryfy dynamicznej w bazie |
 | 422 | zły zakres dat; w okresie nie ma akcji poboru energii (np. plik licznika albo sama produkcja PV); brak cen dla wszystkich akcji |
 
-Korzysta z niego zakładka „Optymalizacja”: dla każdej doby pokazuje ceny oraz akcje urządzeń przed i po.
-Działa tylko dla pojedynczego pliku urządzeń; dla pliku licznika i plików zbiorczych zakładka pokazuje
-komunikat zamiast formularza. Brak cen opisuje jedną notką z listą dni, a nie przy każdej akcji.
+Ekran „Optymalizacja” z tego endpointu już nie korzysta (zob. niżej „Optymalizacja okresu”).
+
+### Optymalizacja okresu (ZP-155)
+
+Zakładka „Optymalizacja” liczy plan idealny (niżej, ZP-152) każdego dnia wybranego okresu pliku urządzeń
+i sumuje wyniki. Kwoty są te same co w planie idealnym dnia, bo liczy je ten sam silnik
+(`PlanService.compute`), tylko bez zapisu planów dni. Kod: `backend/app/services/period_plan_service.py`.
+
+| Metoda i ścieżka | Opis |
+|---|---|
+| `POST /api/v1/energy-files/{id}/ideal-period?from=&to=&tariff=&dynamic=&restart=` | Zleca liczenie w tle (`202`). Okres w granicach pliku i najpóźniej wczoraj; bez `from` i `to` cały plik. `tariff` i `dynamic` wybierają taryfę zamiast tej z profilu |
+| `GET /api/v1/energy-files/{id}/ideal-period?…` | Zlecenie z postępem (`days_done` z `days_total`), wynikiem dni, sumą okresu (`summary`) i rachunkiem taryfy pliku (`tariff_bill`) albo `null` |
+
+- Zlecenie (tabela `period_plan_jobs`) zapisuje wynik po każdym dniu, więc ekran pokazuje postęp, a po
+  restarcie backendu (`status = interrupted`) ponowne zlecenie liczy od pierwszego brakującego dnia.
+- Gotowy wynik dla tych samych danych wejściowych (pliki, profil, ustawienia planu, taryfa) wraca od razu.
+  Gdy dane się zmieniły, odpowiedź ma ostatni wynik z `outdated: true`, a ekran proponuje przeliczenie.
+- Działa tylko dla pliku urządzeń; dla pliku licznika i plików zbiorczych zakładka pokazuje komunikat.
 
 ## Założenia
 
@@ -378,11 +394,11 @@ godziny („grzeje o 17:00–17:30 mimo ryzyka przekroczenia mocy przyłącza…
 więc przekroczenie jest możliwe, ale nie pewne; bez planu termostat i tak grzałby bez względu na limit.
 Termostat „bez planu” zostaje bez zmian, bo opisuje to, co dom robi dziś.
 
-**Poza planem**: produkcja PV (brak prognozy), a urządzenia stałe tylko jako rezerwa w limicie, więc
-oszczędność dotyczy tylko planowanych urządzeń. Plan nie wysyła jeszcze komend do huba.
+**Poza planem**: urządzenia stałe są tylko rezerwą w limicie, więc oszczędność urządzeń dotyczy tylko
+planowanych. Zatwierdzony plan wykonuje symulacja domu (ZP-113, [smart-home-api.md](smart-home-api.md)).
 
 **Temperatura wody o północy** to założenie (termostat 55°C, plan 45°C): obie wersje kończą dobę
-z co najmniej taką temperaturą, z jaką ją zaczęły, więc każdy dzień wygląda tak samo. Pomiar przyjdzie z huba.
+z co najmniej taką temperaturą, z jaką ją zaczęły, więc każdy dzień wygląda tak samo.
 
 Odpowiedź ma `notes` (jak ułożyliśmy plan) i osobno `warnings`: co nie wyjdzie tak, jak chciał użytkownik
 (auto nie naładuje się do końca, bojler nie nadąży, program nie mieści się w godzinach, brak historii).

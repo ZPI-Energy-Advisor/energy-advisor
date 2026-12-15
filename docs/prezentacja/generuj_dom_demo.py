@@ -1,4 +1,4 @@
-"""Dom demo do prezentacji (slajdy 7-8): generator z repozytorium z bardziej zróżnicowanym domem.
+"""Dom demo (plik 4_dom_demo_2026_caly_rok.json): generator z repozytorium z bardziej zróżnicowanym domem.
 
 Zmiany względem backend/scripts/generate_devices_file.py:
 - auto 3-4 razy w tygodniu po 8-18 kWh (czasem 18-26 kWh przed wyjazdem), ładowane po powrocie, z timera
@@ -8,10 +8,11 @@ Zmiany względem backend/scripts/generate_devices_file.py:
   akwarium, klimatyzator latem, robot koszący;
 - okna urządzeń takie jak w 2_urzadzenia_z_licznika.json (te same device_id na jednym koncie).
 
-Uruchomienie w kontenerze backendu (generator jest w /app/scripts):
-    docker compose cp generuj_dom_demo.py backend:/tmp/generuj_dom_demo.py
-    docker compose exec backend python /tmp/generuj_dom_demo.py --start 2026-04-01 --days 61 --seed 11 \
-        --devices full --with-pv --with-water-heater --max-grid-kw 17 --weather /tmp/pogoda.json --out /tmp/dom_demo.json
+Uruchomienie w kontenerze backendu (generator jest w /app/scripts), z katalogu głównego repozytorium.
+Ta komenda odtwarza zawartość pliku 4_dom_demo_2026_caly_rok.json (ten sam seed daje ten sam plik):
+    docker compose run --rm --no-deps -v ./docs/prezentacja:/demo backend python /demo/generuj_dom_demo.py \
+        --start 2026-01-01 --days 333 --seed 21 --devices full --with-pv --with-water-heater --max-grid-kw 17 \
+        --weather /demo/pogoda_wroclaw_2026.json --out /demo/dom_demo.json
 """
 
 import math

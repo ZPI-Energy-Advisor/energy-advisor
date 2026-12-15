@@ -1,27 +1,47 @@
 # Energy Advisor
 
-Aplikacja webowa do analizy zużycia energii elektrycznej. Na podstawie pliku z odczytami licznika
-porównuje koszt energii w taryfach G11, G12 oraz w taryfie dynamicznej opartej o Rynkową Cenę
-Energii (RCE) publikowaną przez PSE.
+Aplikacja webowa do analizy i optymalizacji kosztów zużycia energii elektrycznej w gospodarstwach domowych.
+Na podstawie rzeczywistych odczytów licznika i cen rynkowych pokazuje, ile dom zapłaciłby w każdej z obsługiwanych
+taryf, kiedy energia jest najtańsza i jak ułożyć pracę urządzeń na kolejną dobę, żeby obniżyć rachunek. Plan można
+wykonać w symulatorze inteligentnego domu.
+
+Co robi aplikacja:
+
+- **Import danych**: pliki z licznika (CSV: dwa warianty eksportu Tauron eLicznik, prosty CSV, eksport odczytów
+  licznika) i pliki urządzeń (JSON z historią pracy każdego urządzenia). Format i rozdzielczość (15 minut albo
+  godzina) są rozpoznawane automatycznie, a kilka plików z tego samego okresu jest scalanych.
+- **Rachunek w taryfach**: cenniki pięciu operatorów (PGE, Tauron, Enea, Energa, Stoen) na każdy dzień
+  od 24.08.2024 do 31.12.2026, grupy G11, G12 i G12w u każdego operatora oraz G12n (PGE), G12r (Energa) i G13
+  (Tauron), w zwykłej umowie i w ofercie z ceną dynamiczną. Rachunek obejmuje energię, dystrybucję, opłaty
+  ogólnokrajowe, akcyzę i VAT, a u prosumentów rozliczenie w net-billingu albo net-meteringu.
+- **Ceny i pogoda**: codzienne pobieranie cen RCE i RCEm z PSE oraz prognozy i archiwum pogody z Open-Meteo,
+  najtańsze i najdroższe okna cenowe na jutro, prognoza produkcji PV skalibrowana na historii domu.
+- **Optymalizacja**: plan idealny dla dowolnego okresu z przeszłości (ile dom mógł zaoszczędzić) i plan na jutro
+  dla pralki, zmywarki, suszarki, ładowarki samochodu, bojlera i pompy ciepła.
+- **Symulator domu**: zatwierdzony plan wykonuje się w symulatorze (centrala i osobny proces dla każdego
+  urządzenia), a po dobie powstaje raport kosztu bez planu i z planem.
+
+Strona projektu: https://zpi-energy-advisor.github.io/energy-advisor/
 
 ## Architektura
 
-| komponent | technologie | adres lokalny |
-|---|---|---|
-| Backend (REST API) | Python 3.11, FastAPI, SQLAlchemy, Alembic | http://localhost:8000, dokumentacja: `/docs` |
-| Frontend | React, Vite, Tailwind CSS | http://localhost:5173 |
-| Baza danych | PostgreSQL 15 | `localhost:5432` |
-| Worker cen dynamicznych | APScheduler | – |
+| Kontener | Technologie | Zadanie | Adres lokalny |
+|---|---|---|---|
+| `frontend` | React, Vite, Tailwind CSS, nginx | Aplikacja webowa (PWA); nginx przekazuje `/api/v1` do backendu | http://localhost:5173 |
+| `backend` | Python 3.11, FastAPI, SQLAlchemy, Alembic, pandas | REST API: import, rachunki, plany, prognozy | http://localhost:8000, dokumentacja API: http://localhost:8000/docs |
+| `db` | PostgreSQL 15 | Konta, odczyty, plany, cenniki, ceny i pogoda | `localhost:5432` |
+| `price-worker` | APScheduler | Pobiera ceny RCE i RCEm z PSE | – |
+| `weather-worker` | APScheduler | Pobiera prognozę i archiwum pogody z Open-Meteo | – |
+| `hub` | Python, FastAPI | Centrala symulatora domu; każde urządzenie to osobny proces w tym kontenerze | – (tryb demo: http://127.0.0.1:9100) |
 
-Wszystkie komponenty działają w kontenerach zdefiniowanych w `docker-compose.yml`. Frontend
-w kontenerze to zbudowana wersja serwowana przez nginx; do pracy nad kodem frontendu można
-uruchomić go lokalnie przez Vite (krok 6).
+Wszystkie kontenery są zdefiniowane w `docker-compose.yml`. Szczegółowy opis architektury, algorytmów i wyników
+jest w dokumentacji projektu; w repozytorium opisują je pliki z katalogu [docs](#dokumentacja).
 
 ## Wymagania
 
-- Docker i Docker Compose
-- Node.js 22+ (tylko do lokalnego uruchamiania frontendu przez Vite)
-- Python 3.11 (opcjonalnie, do uruchamiania testów poza kontenerem)
+- Docker z Docker Compose,
+- Node.js 20.19+ albo 22.12+ (tylko do uruchamiania frontendu przez Vite i testów frontendu oraz E2E),
+- Python 3.11 (opcjonalnie, do uruchamiania testów poza kontenerami).
 
 ## Uruchomienie
 
@@ -29,18 +49,16 @@ uruchomić go lokalnie przez Vite (krok 6).
 
 ```bash
 cp .env.example .env
-```
-
-W pliku `.env` należy uzupełnić co najmniej `POSTGRES_PASSWORD`, `JWT_SECRET_KEY` oraz
-`PRICE_SYNC_ADMIN_KEY`. Plik jest wspólny dla Docker Compose, backendu i frontendu.
-Opis zmiennych znajduje się w `.env.example`.
-
-Sekrety (`JWT_SECRET_KEY`, `PRICE_SYNC_ADMIN_KEY`, `HUB_API_KEY`) muszą mieć co najmniej 32 znaki,
-a backend i hub nie wystartują z wartościami-zaślepkami z `.env.example`. Losowe wartości wypisuje:
-
-```bash
 python backend/scripts/generate_secrets.py
 ```
+
+Skrypt wypisuje losowe wartości `JWT_SECRET_KEY`, `PRICE_SYNC_ADMIN_KEY` i `HUB_API_KEY`. Wpisz je do `.env`
+w miejsce wartości przykładowych i ustaw własne `POSTGRES_PASSWORD`. Klucze muszą mieć co najmniej 32 znaki,
+a backend i centrala nie uruchomią się z wartościami przykładowymi z `.env.example`. Opis pozostałych zmiennych
+jest w `.env.example`.
+
+`HUB_HOME_USER_EMAIL` to adres konta, do którego centrala podłącza symulowany dom (ekran „Mój dom”). Wpisz tu
+adres konta, które założysz w aplikacji; bez tego reszta aplikacji działa, ale ekran domu jest niedostępny.
 
 ### 2. Kontenery
 
@@ -48,102 +66,63 @@ python backend/scripts/generate_secrets.py
 docker compose up -d --build
 ```
 
-### 3. Migracje bazy danych
+Backend przy starcie sam wykonuje migracje bazy (`alembic upgrade head`). Aplikacja jest pod
+http://localhost:5173.
 
-Migracje są uruchamiane automatycznie przed startem backendu. Dla już działającego
-środowiska można uruchomić je jednorazowo ręcznie:
+### 3. Cennik taryf (jednorazowo)
 
-```bash
-docker compose exec backend alembic upgrade head
-```
-
-Cofanie migracji (`alembic downgrade`) działa tylko do migracji `a1b2c3d4e5f6`. Dodaje ona wartość
-do typu enum, a PostgreSQL nie potrafi jej usunąć, więc aby cofnąć się dalej, trzeba odtworzyć
-bazę od zera albo z kopii.
-
-### 4. Dane początkowe (taryfy)
-
-Cennik (stawki dystrybucyjne i sprzedaży, opłaty regulacyjne) jest w plikach JSON w `backend/data/tariffs`
-(format: [docs/tariff-data-format.md](docs/tariff-data-format.md)). Ładuje się go skryptem, który waliduje
-pliki i zapisuje wszystko w jednej transakcji; ponowne uruchomienie nie tworzy duplikatów:
+Stawki są w plikach JSON w `backend/data/tariffs` (format: [docs/tariff-data-format.md](docs/tariff-data-format.md)).
+Bez ich wczytania aplikacja nie policzy żadnego rachunku:
 
 ```bash
 docker compose exec backend python scripts/load_tariffs.py data/tariffs
-docker compose exec backend python scripts/load_tariffs.py --check data/tariffs   # tylko walidacja, bez bazy
 ```
 
-### 5. Ceny dynamiczne
+Skrypt najpierw sprawdza wszystkie pliki, a potem zapisuje je w jednej transakcji; ponowne uruchomienie nie tworzy
+duplikatów. Samo sprawdzenie plików, bez zapisu: `--check`.
 
-Ceny RCE zapisywane są w tabeli `rce_price_observations` i są niezależne od cennika z kroku 4
-(oferta z ceną dynamiczną przechowuje marżę sprzedawcy doliczaną do ceny rynkowej).
+### 4. Ceny dynamiczne
 
-**Synchronizacja bieżąca.** Kontener `price-worker` uruchamia się w kroku 2 i czeka do 5 minut na
-utworzenie tabel przez migracje. Następnie pobiera ceny z ostatnich 7 dni i na dzień następny,
-a później powtarza to codziennie o 15:00 (Europe/Warsaw). Zakończenie synchronizacji startowej
-widoczne jest w logach:
+`price-worker` przy starcie i codziennie o 15:00 pobiera ceny RCE z ostatnich 7 dni i na jutro, a ceny RCEm przy
+starcie i codziennie o 15:30. Ceny z wcześniejszych dni pobiera się jednorazowo, **po zakończeniu synchronizacji
+startowej** (w logu `Synchronizacja zakończona`):
 
 ```bash
 docker compose logs -f price-worker
-# ... INFO price_sync_worker: Synchronizacja zakończona: status=success, rekordy=...
+docker compose exec price-worker python -m app.workers.price_sync_worker backfill 2024-06-14 2026-12-31
 ```
 
-Jeśli migracje zostały wykonane później niż 5 minut po starcie kontenerów, synchronizacja startowa
-jest pomijana (log: `Pomijam synchronizację startową`). Należy wtedy zrestartować workera:
-`docker compose restart price-worker`.
+Dane PSE są dostępne od 2024-06-14. Synchronizacje wykluczają się wzajemnie, więc backfill uruchomiony w trakcie
+synchronizacji startowej kończy się komunikatem `Synchronizacja cen jest już w toku`; wtedy poczekaj chwilę
+i uruchom go ponownie. Ponowny backfill tego samego zakresu nie tworzy duplikatów. Dla dni, których PSE jeszcze
+nie opublikowało, log pokazuje `status=partial` albo `status=no_data`; to nie jest błąd.
 
-**Ceny historyczne (backfill).** Starsze ceny pobiera się jednorazowo, w działającym kontenerze
-workera, **po zakończeniu synchronizacji startowej**:
-
-```bash
-docker compose exec price-worker python -m app.workers.price_sync_worker backfill 2024-06-14 2025-12-31
-```
-
-Synchronizacje wykluczają się wzajemnie (blokada w bazie), więc backfill uruchomiony w trakcie
-synchronizacji startowej zakończy się błędem `Synchronizacja cen jest już w toku`. W takim
-przypadku należy poczekać na wpis w logach i uruchomić polecenie ponownie.
-
-Dane PSE są dostępne od 2024-06-14. Backfill pobiera je w paczkach po 31 dni; ponowne uruchomienie
-dla tego samego zakresu aktualizuje istniejące rekordy i nie tworzy duplikatów.
+Jeśli migracje skończyły się później niż 5 minut po starcie kontenerów, worker pomija synchronizację startową
+(w logu `Pomijam synchronizację startową`); wtedy `docker compose restart price-worker`.
 Szczegóły: [docs/dynamic-prices.md](docs/dynamic-prices.md).
 
-Net-billing (nowelizacja ustawy o OZE, Dz.U. 2024 poz. 1847):
+### 5. Pogoda
 
-- do 31.01.2025 energię oddaną do sieci wyceniamy po RCE z każdego kwadransa;
-- od 1.02.2025 według wyboru w profilu: RCEm (miesięczna; domyślna dla instalacji, które pierwszy raz
-  oddały energię przed 1.07.2024) albo RCE (nowsze instalacje i ci, którzy złożyli oświadczenie);
-- od 1.02.2025 wartość energii w depozycie powiększa się o współczynnik 1,23;
-- ujemna cena rynkowa daje wartość 0.
+`weather-worker` co 3 godziny pobiera prognozę pogody, a dwa razy na dobę (o 2:40 i 14:40) archiwum pogody dla dni
+z wgranych plików. Brakującą pogodę backend dociąga też sam, gdy jest potrzebna. Szczegóły:
+[docs/weather.md](docs/weather.md).
 
-Ceny RCEm worker pobiera ze strony PSE (tabela `rcem_price_observations`) przy starcie i codziennie
-o 15:30. Ręcznie: `docker compose exec price-worker python -m app.workers.price_sync_worker rcem`.
+### 6. Symulator domu
 
-Nie modelujemy zwrotu niewykorzystanej nadpłaty (do 20% przy RCEm, 30% przy RCE) — depozyt pokrywa
-tylko energię czynną.
-
-**Pogoda.** Kontener `weather-worker` pobiera z Open-Meteo prognozę (co 3 h) i historię pogody dla dni
-z wgranych plików (tabela `weather_observations`). Ręcznie:
-`docker compose exec weather-worker python -m app.workers.weather_worker forecast` (albo `history`).
-Szczegóły: [docs/weather.md](docs/weather.md).
-
-### 6. Frontend
-
-**W kontenerze.** Kontener `frontend` startuje w kroku 2 razem z resztą usług. Aplikacja jest
-dostępna pod http://localhost:5173. Obraz buduje produkcyjną wersję aplikacji (`npm run build`)
-i serwuje ją przez nginx, więc zmiany w kodzie nie są widoczne na bieżąco.
-
-Aplikacja pyta o API pod `/api/v1` na swoim adresie, a nginx w kontenerze przekazuje je do backendu,
-więc działa też z telefonu pod adresem IP komputera (np. http://192.168.1.23:5173). `VITE_API_URL` zostaw
-puste, chyba że backend jest pod innym adresem. Instalacja na telefonie (PWA): [docs/frontend-ui.md](docs/frontend-ui.md).
-
-Zmienne `VITE_API_URL` i `VITE_GOOGLE_CLIENT_ID` są wpisywane w kod podczas budowania obrazu.
-Po ich zmianie w `.env` albo po zmianach w kodzie trzeba przebudować obraz:
+Centrala (`hub`) startuje razem z resztą kontenerów i podłącza dom do konta z `HUB_HOME_USER_EMAIL`. Tryb demo
+udostępnia centralę i API każdego urządzenia na `127.0.0.1` (np. Swagger pralki pod http://127.0.0.1:9101/docs):
 
 ```bash
-docker compose up -d --build frontend
+docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d
 ```
 
-**Lokalnie przez Vite (praca nad kodem).** Vite przeładowuje stronę po każdej zmianie w kodzie.
-Kontener i Vite używają tego samego portu 5173, więc najpierw trzeba zatrzymać kontener:
+Szczegóły: [smart-home-hub/README.md](smart-home-hub/README.md) i [docs/smart-home-api.md](docs/smart-home-api.md).
+
+### 7. Frontend w trybie deweloperskim
+
+Kontener `frontend` serwuje zbudowaną aplikację, więc zmiany w kodzie wymagają
+`docker compose up -d --build frontend`. Do pracy nad kodem można uruchomić Vite z przeładowaniem na żywo. Kontener
+i Vite używają portu 5173, więc najpierw trzeba zatrzymać kontener:
 
 ```bash
 docker compose stop frontend
@@ -152,12 +131,67 @@ npm install
 npm run dev
 ```
 
-Powrót do wersji z kontenera: zatrzymać Vite i wykonać `docker compose start frontend`.
+`VITE_API_URL` zostaw puste: aplikacja pyta o `/api/v1` na swoim adresie, więc działa też z telefonu pod adresem IP
+komputera, np. http://192.168.1.23:5173. Instalacja na telefonie jako PWA: [docs/frontend-ui.md](docs/frontend-ui.md).
+
+## Pierwsze kroki w aplikacji
+
+1. Załóż konto (adres e-mail i hasło albo konto Google) i uzupełnij profil: operatora, taryfę, moc umowną, adres
+   domu i, jeśli są, panele.
+2. Na ekranie „Import danych” wgraj plik z licznika albo plik urządzeń. Ekran podaje do pobrania przykładowe pliki
+   za październik 2026 r. (dom bez paneli i z panelami); są też w `frontend/public/samples`.
+3. Pulpit pokazuje zużycie i koszt, „Taryfy” rachunek we wszystkich taryfach operatora, „Optymalizacja” plan idealny
+   wybranego okresu, a „Plan na jutro” plan pracy urządzeń.
+
+Dane z pokazu na ZPI Day (prawdziwy plik z licznika Tauron, urządzenia tego domu i wygenerowany dom z panelami,
+samochodem, pompą ciepła i bojlerem) oraz scenariusz pokazu z oczekiwanymi kwotami są w
+[docs/prezentacja](docs/prezentacja/INSTRUKCJA.md).
+
+## Testy
+
+| Część | Polecenie | Opis |
+|---|---|---|
+| Backend | `docker compose exec backend python -m pytest tests/` | pytest na osobnej bazie testowej; [docs/testing.md](docs/testing.md) |
+| Symulator | `cd smart-home-hub && pip install -r requirements.txt && python -m pytest tests/` | [smart-home-hub/README.md](smart-home-hub/README.md) |
+| Frontend | `cd frontend && npm install && npm test` | Vitest |
+| End-to-end | `cd e2e && npm install && npx playwright install chromium && npx playwright test` | Playwright na działającym środowisku; [docs/testy-e2e.md](docs/testy-e2e.md) |
+
+GitHub Actions dla każdego pull requesta do `main` uruchamia: Ruff, pip-audit i npm audit, migracje na czystej bazie,
+testy backendu i symulatora, testy i build frontendu oraz testy end-to-end na całym środowisku z Docker Compose.
+
+## Struktura repozytorium
+
+| Katalog | Zawartość |
+|---|---|
+| `backend/app` | API, serwisy (silnik rachunku, plany, prognoza PV, modele pompy ciepła i bojlera), parsery plików, repozytoria, modele bazy i procesy w tle |
+| `backend/tests` | Testy backendu (pytest) |
+| `backend/data/tariffs` | Cenniki operatorów na lata 2024–2026 i opłaty ogólnokrajowe, ze źródłem każdej stawki |
+| `backend/alembic` | Migracje schematu bazy |
+| `backend/scripts` | Wczytywanie cenników, generator plików urządzeń, walidacja pliku urządzeń, generator sekretów |
+| `frontend` | Aplikacja webowa React z testami Vitest |
+| `smart-home-hub` | Symulator domu: centrala i mikroserwis urządzenia |
+| `e2e` | Testy end-to-end (Playwright) |
+| `docs` | Dokumentacja techniczna i materiały do pokazu |
+| `site` | Strona projektu (GitHub Pages) |
 
 ## Dokumentacja
 
-- [Ceny dynamiczne](docs/dynamic-prices.md): źródło danych, worker synchronizacji, wycena taryfy dynamicznej
-- [Pogoda](docs/weather.md): co trzymamy w bazie, skąd która doba, worker pogody i endpoint
-- [Prognoza PV](docs/pv-forecast.md): model, kalibracja na historii domu, jakość i co robimy bez pogody
-- [Testy](docs/testing.md): uruchamianie testów, CI, fixtures i testy izolacji danych użytkowników
-- [Jak przechowujemy dane](docs/privacy-and-data.md): jakie dane zbieramy, po co, gdzie, jak długo i kto ma do nich dostęp
+- [Format pliku urządzeń](docs/devices-file-format.md): struktura JSON, tryby elastyczności, walidacja i generator
+- [Zużycie i koszt urządzeń](docs/device-usage.md): podział na kategorie, typy i pojedyncze urządzenia
+- [Cennik w plikach](docs/tariff-data-format.md): format cenników, model w bazie, cena maksymalna, oferty dynamiczne
+- [Ceny dynamiczne](docs/dynamic-prices.md): źródło danych, worker synchronizacji, wycena oferty dynamicznej
+- [Pogoda](docs/weather.md): skąd i kiedy pobieramy pogodę, co trzymamy w bazie
+- [Lokalizacja domu i PV w profilu](docs/home-location-and-pv.md): położenie domu i parametry paneli
+- [Prognoza PV](docs/pv-forecast.md): model produkcji, kalibracja na historii domu, jakość prognozy
+- [Pompa ciepła](docs/heat-pump.md): zużycie zależne od temperatury
+- [Harmonogramowanie](docs/scheduling.md): algorytm układania planu
+- [API Smart Home](docs/smart-home-api.md): kontrakt backend ↔ centrala ↔ urządzenie
+- [Wygląd i formaty we frontendzie](docs/frontend-ui.md): wspólne zasady ekranów, PWA
+- [Jak przechowujemy dane](docs/privacy-and-data.md): jakie dane zbieramy, po co, gdzie i jak długo
+- [Testy](docs/testing.md) i [testy end-to-end](docs/testy-e2e.md)
+- [Pokaz na ZPI Day](docs/prezentacja/INSTRUKCJA.md): dane demonstracyjne i scenariusz pokazu
+
+## Zespół
+
+Maciej Durkalec, Liwia Dzikuć, Łukasz Lenart, Marcin Mleczak. Opiekun: mgr inż. Oleksandr Yeroshkin.
+Politechnika Wrocławska, Wydział Informatyki i Telekomunikacji, Zespołowe Przedsięwzięcie Informatyczne 2026.

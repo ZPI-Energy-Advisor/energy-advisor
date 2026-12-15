@@ -40,6 +40,7 @@ Podstawy prawne (art. 6 ust. 1 RODO): **b** – niezbędne do świadczenia usłu
 | `device_instance_files`, `device_actions`, `device_slot_usage` | Kiedy i ile zużyło każde urządzenie | tak | Koszt per urządzenie, optymalizacja, odtwarzanie PV | b | Do usunięcia pliku lub konta |
 | `planning_templates` | Ustawienia planu na jutro (godziny, programy, temperatura wody) | tak | Plan na jutro | b | Do usunięcia konta |
 | `day_plans` | Plan doby z cenami i oszczędnością | tak | Plan na jutro, wykonanie w symulacji | b | Do usunięcia konta |
+| `period_plan_jobs` | Optymalizacja okresu pliku: zakres dni, taryfa, wyniki planów idealnych dni | tak | Ekran Optymalizacja | b | Do usunięcia pliku lub konta |
 | `plan_runs` | Przebieg planu w symulacji, raport przed i po | tak | Raport z symulacji, historia | b | Do usunięcia konta |
 | `home_events` | Zdarzenia huba: start, koniec, energia urządzeń co kwadrans | tak | Stan domu, raport przebiegu | b | Do usunięcia konta |
 | `home_connection` | `user_id` właściciela domu, `connected_at`, stan wysyłki rejestru | tak | Podłączenie domu do huba | b | Do odłączenia domu |
